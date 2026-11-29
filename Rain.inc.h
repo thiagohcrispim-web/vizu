@@ -34,6 +34,9 @@ struct Config {
     std::wstring clockFont = L"Segoe UI";
     int clockWeight = 600;           // peso escolhido no seletor (FW_*)
     bool clockItalic = false;
+    // LiveWallpaper The_Eye: olho em chamas em pontos (dithering) que segue o cursor.
+    bool eye = false;
+    bool eyeCoarse = false;          // grade grossa (pontos maiores, de tamanho variável)
 };
 
 inline Config g_cfg;
@@ -82,10 +85,12 @@ inline void InitCharset() {
 }
 
 inline ID2D1Bitmap* g_wall = nullptr;   // papel de parede desenhado por baixo da chuva
-inline ID2D1Bitmap* g_blur = nullptr;   // o mesmo papel de parede em 1/16, desfocado (vidro do WallClock)
+inline ID2D1Bitmap* g_blur = nullptr;
+inline ID2D1Bitmap* g_eyeBmp = nullptr;  // quadro do The_Eye (CPU -> bitmap)   // o mesmo papel de parede em 1/16, desfocado (vidro do WallClock)
 inline void ReleaseWall() {
     if (g_wall) { g_wall->Release(); g_wall = nullptr; }
     if (g_blur) { g_blur->Release(); g_blur = nullptr; }
+    if (g_eyeBmp) { g_eyeBmp->Release(); g_eyeBmp = nullptr; }
 }
 inline HWND g_insertAfter = nullptr;    // 24H2: fica logo abaixo dos ícones (SHELLDLL_DefView)
 inline RECT g_area = {};                // área da janela (coordenadas da tela)
@@ -288,6 +293,117 @@ inline void DrawClock() {
     lay->Release();
 }
 
+// ---------- The_Eye ----------
+// Campo procedural (núcleo oval, fenda vertical, coroa de chamas com ruído subindo) amostrado numa grade
+// e desenhado em pontos com dithering ordenado (Bayer 4x4) em tons de fogo. A íris e a fenda seguem o cursor.
+inline std::vector<uint32_t> g_eyePix;
+inline int g_eyeSize = 0;
+inline float g_lookX = 0, g_lookY = 0, g_lastEyeT = 0;
+inline float EyeHash(int x, int y) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16;
+    return (h & 0xFFFF) / 65535.0f;
+}
+inline float EyeNoise(float x, float y) {
+    int ix = (int)floorf(x), iy = (int)floorf(y); float fx = x - ix, fy = y - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = EyeHash(ix, iy), b = EyeHash(ix + 1, iy), c = EyeHash(ix, iy + 1), d = EyeHash(ix + 1, iy + 1);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+inline float EyeFbm(float x, float y) { return EyeNoise(x, y) * 0.55f + EyeNoise(x * 2.1f, y * 2.1f) * 0.3f + EyeNoise(x * 4.3f, y * 4.3f) * 0.15f; }
+// brilho (0..1) do olho no ponto (x, y), em unidades do raio do núcleo; (lx, ly) = olhar (-1..1)
+inline float EyeField(float x, float y, float t, float lx, float ly) {
+    float r = sqrtf(x * x + y * y), cs = r > 0 ? x / r : 1, sn = r > 0 ? y / r : 0; // ângulo sem emenda (cos, sen)
+    float v = 0;
+    if (r < 1.0f) {
+        // íris: veios escuros girando devagar, deslocados na direção do olhar
+        float ix = x - lx * 0.18f, iy = y - ly * 0.14f, ir = sqrtf(ix * ix + iy * iy) + 1e-4f;
+        float streak = EyeFbm(ix / ir * 3.0f + ir * 1.5f + t * 0.15f, iy / ir * 3.0f - ir * 2.5f + 7);
+        v = 0.22f + 0.5f * streak + 0.45f * powf(r, 4.0f); // centro vermelho, borda amarela
+        // fenda: largura afina até a ponta, acompanha o olhar
+        float sx = (x - lx * 0.32f) / 0.085f, sy = (y - ly * 0.22f) / 0.8f;
+        float w = 1.0f - fabsf(sy) * fabsf(sy);
+        if (w > 0 && fabsf(sx) < w) v = 0.0f;
+        else if (w > -0.1f && fabsf(sx) < w + 1.4f) v = std::max(v, 0.97f - (fabsf(sx) - w) * 0.35f); // brilho na beira
+    }
+    if (r > 0.85f) { // chamas: línguas pontudas, comprimento por ângulo, ruído subindo para fora
+        float lenN = EyeFbm(cs * 2.2f + 5 + t * 0.35f, sn * 2.2f + 5) ;
+        float spike = EyeFbm(cs * 7.0f + 11, sn * 7.0f - t * 0.9f);
+        float len = 0.18f + 0.75f * lenN * lenN + 0.35f * spike * spike;
+        float d = (r - 0.92f) / len;
+        float n = EyeFbm(cs * 5.0f + r * 3.0f - t * 1.6f, sn * 5.0f + r * 3.0f - t * 1.6f + 31);
+        float f = (1.0f - d) * (0.45f + 0.85f * n);
+        f = f > 0 ? powf(f, 0.8f) : 0;
+        v = r < 1.0f ? std::max(v, f) : f;
+    }
+    return std::min(1.0f, std::max(0.0f, v));
+}
+inline uint32_t EyeColor(float v) { // vermelho escuro -> laranja -> amarelo -> quase branco
+    struct S { float p; float r, g, b; } k[] = {{0, 0.45f, 0.03f, 0.0f}, {0.35f, 0.85f, 0.18f, 0.02f}, {0.65f, 1.0f, 0.55f, 0.05f}, {0.88f, 1.0f, 0.85f, 0.3f}, {1.0f, 1.0f, 0.97f, 0.8f}};
+    int i = 0; while (i < 3 && v > k[i + 1].p) ++i;
+    float u = std::min(1.0f, std::max(0.0f, (v - k[i].p) / (k[i + 1].p - k[i].p)));
+    auto c = [&](float a, float b) { return (uint32_t)((a + (b - a) * u) * 255); };
+    return 0xFF000000u | c(k[i].r, k[i + 1].r) << 16 | c(k[i].g, k[i + 1].g) << 8 | c(k[i].b, k[i + 1].b);
+}
+inline void DrawEye(float elapsedMs) {
+    POINT pt = {}; MONITORINFO mi = {sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi)) return;
+    RECT m = mi.rcMonitor;
+    float mw = (float)(m.right - m.left), mh = (float)(m.bottom - m.top);
+    // fundo preto no monitor principal (os outros mantêm o papel de parede)
+    ID2D1SolidColorBrush* bk = nullptr;
+    if (SUCCEEDED(g_rt->CreateSolidColorBrush(D2D1::ColorF(0.04f, 0.02f, 0.02f), &bk))) {
+        g_rt->FillRectangle(D2D1::RectF((float)(m.left - g_area.left), (float)(m.top - g_area.top), (float)(m.right - g_area.left), (float)(m.bottom - g_area.top)), bk);
+        bk->Release();
+    }
+    int S = ((int)(std::min(mw, mh) * 0.92f)) & ~1;
+    if (S < 64) return;
+    float t = elapsedMs / 1000.0f;
+    float cx = m.left + mw / 2 + sinf(t * 0.37f) * mw * 0.006f, cy = m.top + mh / 2 + sinf(t * 0.29f + 1) * mh * 0.008f; // oscila sem sair do centro
+    // olhar: segue o cursor com suavização; o mouse longe satura em 1
+    GetCursorPos(&pt);
+    float tx = (pt.x - cx) / (mw * 0.45f), ty = (pt.y - cy) / (mh * 0.45f), tl = sqrtf(tx * tx + ty * ty);
+    if (tl > 1) { tx /= tl; ty /= tl; }
+    float dt = std::min(0.2f, std::max(0.0f, t - g_lastEyeT)); g_lastEyeT = t;
+    float k = 1.0f - expf(-dt * 4.0f);
+    g_lookX += (tx - g_lookX) * k; g_lookY += (ty - g_lookY) * k;
+    if (S != g_eyeSize || !g_eyeBmp) {
+        if (g_eyeBmp) { g_eyeBmp->Release(); g_eyeBmp = nullptr; }
+        g_eyeSize = S; g_eyePix.assign((size_t)S * S, 0);
+        if (FAILED(g_rt->CreateBitmap(D2D1::SizeU(S, S), D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)), &g_eyeBmp))) return;
+    }
+    std::fill(g_eyePix.begin(), g_eyePix.end(), 0xFF0A0505u);
+    static const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    int cell = g_cfg.eyeCoarse ? 12 : 5;
+    float R = S * 0.27f;                // raio do núcleo em pixels; as chamas vão até ~0.5 S
+    float breathe = 1.0f + 0.015f * sinf(t * 1.3f);
+    int n = S / cell;
+    for (int gy = 0; gy < n; ++gy)
+        for (int gx = 0; gx < n; ++gx) {
+            float px = (gx + 0.5f) * cell - S / 2.0f, py = (gy + 0.5f) * cell - S / 2.0f;
+            float v = EyeField(px / (R * breathe), py / (R * breathe), t, g_lookX, g_lookY);
+            if (v < 0.03f) continue;
+            float rad;
+            if (g_cfg.eyeCoarse) { // halftone: o tamanho do ponto acompanha o brilho
+                rad = cell * 0.5f * sqrtf(v);
+                if (rad < 1.0f) continue;
+            } else {               // dithering ordenado: ponto aceso ou apagado
+                if (v * 1.15f <= (bayer[(gy & 3) * 4 + (gx & 3)] + 0.5f) / 16.0f) continue;
+                rad = cell * 0.38f;
+            }
+            uint32_t col = EyeColor(v);
+            int ox = gx * cell, oy = gy * cell; float c0 = cell / 2.0f, r2 = rad * rad;
+            for (int yy = 0; yy < cell; ++yy)
+                for (int xx = 0; xx < cell; ++xx) {
+                    float dx = xx + 0.5f - c0, dy = yy + 0.5f - c0;
+                    if (dx * dx + dy * dy <= r2) g_eyePix[(size_t)(oy + yy) * S + ox + xx] = col;
+                }
+        }
+    g_eyeBmp->CopyFromMemory(nullptr, g_eyePix.data(), S * 4);
+    float x = cx - S / 2.0f - g_area.left, y = cy - S / 2.0f - g_area.top;
+    g_rt->DrawBitmap(g_eyeBmp, D2D1::RectF(x, y, x + S, y + S), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+}
+
 // Desenha um quadro: papel de parede (em cada monitor, preenchendo) e a chuva por cima.
 inline void DrawFrame() {
     if (!g_running || !g_rainWnd) return;
@@ -320,6 +436,7 @@ inline void DrawFrame() {
             return TRUE;
         }, (LPARAM)&ws);
     }
+    if (g_cfg.eye) DrawEye(elapsedMs); // LiveWallpaper The_Eye: por baixo do relógio
     if (g_cfg.clock) DrawClock(); // WallClock: camada de baixo
     float r = ((g_cfg.color >> 16) & 0xFF) / 255.0f, g = ((g_cfg.color >> 8) & 0xFF) / 255.0f, b = (g_cfg.color & 0xFF) / 255.0f;
     ID2D1SolidColorBrush* brush = nullptr; ID2D1SolidColorBrush* head = nullptr;
@@ -415,7 +532,7 @@ inline bool CreateRainWindow() {
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_startTime);
     g_running = true;
-    g_timerId = SetTimer(g_rainWnd, 1, g_cfg.enabled ? 1000 / std::max(1, g_cfg.fps) : 1000, nullptr); // só o relógio: 1 quadro por segundo
+    g_timerId = SetTimer(g_rainWnd, 1, g_cfg.enabled ? 1000 / std::max(1, g_cfg.fps) : g_cfg.eye ? 1000 / 24 : 1000, nullptr); // só o relógio: 1 quadro por segundo
     DrawFrame();
     diag::Log("chuva: ligada (" + std::string(g_insertAfter ? "Progman/24H2" : "WorkerW") + ")");
     return true;
@@ -466,7 +583,7 @@ inline void UpdateConfig(const Config& cfg) {
 
 // Roda com a chuva ou o WallClock ligado, em qualquer tema (WallEngine, v19.8).
 inline bool ShouldRun(int currentTheme) {
-    return g_cfg.enabled || g_cfg.clock;
+    return g_cfg.enabled || g_cfg.clock || g_cfg.eye;
 }
 
 } // namespace rain

@@ -50,6 +50,7 @@ enum {
 
 struct Config { DWORD themeMode = 0, webpQuality = 75, neon = 0xFF6633; bool tray = true; bool space = true, alt = true, picker = true, autoUpdate = true, dpi300 = false, pdfRaw = false, vectorTextPaths = false, tempPermanent = false; DWORD altDelay = 500, quality = 75;
     bool rainEnabled = false; DWORD rainColor = 0x0E1014, rainOpacity = 22, rainCycleMs = 20000, rainHeadRatio = 15, rainCharset = 0, rainFps = 24; std::wstring rainCustomChars;
+    bool eyeOn = false; DWORD eyeGrid = 0; // LiveWallpaper The_Eye (grade 0 = fina, 1 = grossa)
     // WallEngine (v19.8): WallClock e Calendário no fundo. Cores iniciais do tema Vizu Classic.
     bool wcOn = false, wcGlass = false; DWORD wcColor[3] = {0xFF6633, 0xFFFFFF, 0x4A4F57}, wcCount = 1, wcOpacity = 60, wcSize = 60, wcFontWeight = 600; bool wcFontItalic = false; std::wstring wcFont;
     bool calOn = false; DWORD calBox = 0x000000, calOpacity = 40, calNum = 0xFFFFFF, calScale = 100; LONG calX = LONG_MIN, calY = LONG_MIN; };
@@ -87,6 +88,8 @@ static void LoadConfig() {
     g_cfg.rainHeadRatio = min(60ul, (unsigned long)ReadDword(L"RainHeadRatio", 15));
     g_cfg.rainCharset = min(2ul, (unsigned long)ReadDword(L"RainCharset", 0));
     g_cfg.rainFps = ReadDword(L"RainFps", 24);
+    g_cfg.eyeOn = ReadDword(L"EyeOn", 0) != 0; g_cfg.eyeGrid = min(1ul, (unsigned long)ReadDword(L"EyeGrid", 0));
+    if (g_cfg.eyeOn) g_cfg.rainEnabled = false; // LiveWallpaper: uma opção por vez
     if (g_cfg.rainFps != 20 && g_cfg.rainFps != 24 && g_cfg.rainFps != 30) g_cfg.rainFps = 24;
     { wchar_t buf[512] = {}; DWORD cb = sizeof(buf);
       g_cfg.rainCustomChars = RegGetValueW(HKEY_CURRENT_USER, kCfgKey, L"RainCustomChars", RRF_RT_REG_SZ, nullptr, buf, &cb) == ERROR_SUCCESS ? buf : L""; }
@@ -116,6 +119,7 @@ static void SaveConfig() {
     WriteDword(L"ConvertDpi", g_cfg.dpi300 ? 300 : 72); WriteDword(L"ColorPicker", g_cfg.picker); WriteDword(L"Theme2", g_cfg.themeMode); WriteDword(L"WebpQuality", g_cfg.webpQuality); WriteDword(L"TrayIcon", g_cfg.tray); WriteDword(L"AutoUpdate", g_cfg.autoUpdate); WriteDword(L"PdfUncompressed", g_cfg.pdfRaw); WriteDword(L"VectorTextPaths", g_cfg.vectorTextPaths); WriteDword(L"TempPermanent", g_cfg.tempPermanent); WriteDword(L"NeonColor", g_cfg.neon);
     WriteDword(L"RainEnabled", g_cfg.rainEnabled); WriteDword(L"RainColor", g_cfg.rainColor); WriteDword(L"RainOpacity", g_cfg.rainOpacity); WriteDword(L"RainCycleMs", g_cfg.rainCycleMs);
     WriteDword(L"RainHeadRatio", g_cfg.rainHeadRatio); WriteDword(L"RainCharset", g_cfg.rainCharset); WriteDword(L"RainFps", g_cfg.rainFps);
+    WriteDword(L"EyeOn", g_cfg.eyeOn); WriteDword(L"EyeGrid", g_cfg.eyeGrid);
     RegSetKeyValueW(HKEY_CURRENT_USER, kCfgKey, L"RainCustomChars", REG_SZ, g_cfg.rainCustomChars.c_str(), (DWORD)((g_cfg.rainCustomChars.size() + 1) * sizeof(wchar_t)));
     WriteDword(L"WallClock", g_cfg.wcOn); WriteDword(L"WallClockGlass", g_cfg.wcGlass); WriteDword(L"WallClockColors", g_cfg.wcCount);
     WriteDword(L"WallClockColor1", g_cfg.wcColor[0]); WriteDword(L"WallClockColor2", g_cfg.wcColor[1]); WriteDword(L"WallClockColor3", g_cfg.wcColor[2]);
@@ -1378,6 +1382,7 @@ static rain::Config RainCfg() {
     rain::Config c{g_cfg.rainEnabled, g_cfg.rainColor, g_cfg.rainOpacity / 100.0f, (int)g_cfg.rainCycleMs, g_cfg.rainHeadRatio / 100.0f,
                    (int)g_cfg.rainCharset, (int)g_cfg.rainFps, g_cfg.rainCustomChars};
     c.clock = g_cfg.wcOn && !g_lite;
+    c.eye = g_cfg.eyeOn && !g_lite; c.eyeCoarse = g_cfg.eyeGrid == 1;
     for (int i = 0; i < 3; ++i) c.clockColors[i] = g_cfg.wcColor[i];
     c.clockCount = (int)g_cfg.wcCount; c.clockOpacity = g_cfg.wcOpacity / 100.0f; c.clockSize = (int)g_cfg.wcSize; c.clockGlass = g_cfg.wcGlass;
     c.clockFont = g_cfg.wcFont.empty() ? std::wstring(g_uiFont.empty() ? DefaultUiFont() : g_uiFont.c_str()) : g_cfg.wcFont;
@@ -2874,6 +2879,7 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kRainOpacityMinus, kRainOpacityPlus, kRainCycleMinus, kRainCyclePlus,
        kRainHeadMinus, kRainHeadPlus, kRainChar0, kRainChar1, kRainChar2,
        kRainFps0, kRainFps1, kRainFps2, kRainCustomChars, kSecRain,
+       kLive0, kLive1, kLive2, kEyeGrid0, kEyeGrid1, // LiveWallpaper: Desligado / Into_the_Matrix / The_Eye
        // WallEngine (v19.8): WallClock e Calendário no fundo
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen };
@@ -3286,6 +3292,10 @@ static void SettingsAction(int id) {
     case kCalOpPlus: g_cfg.calOpacity = min(90ul, g_cfg.calOpacity + 5); SaveConfig(); WallCalRender(); return;
     case kCalReset: g_cfg.calBox = 0x000000; g_cfg.calOpacity = 40; g_cfg.calNum = 0xFFFFFF; g_cfg.calScale = 100; SaveConfig(); WallCalPlace(); return;
     // Chuva digital (tema Classic) - PLANO-CHUVA-DIGITAL
+    case kLive0: case kLive1: case kLive2:
+        g_cfg.rainEnabled = id == kLive1; g_cfg.eyeOn = id == kLive2;
+        SaveConfig(); WallApply(); return;
+    case kEyeGrid0: case kEyeGrid1: g_cfg.eyeGrid = id - kEyeGrid0; SaveConfig(); WallApply(); return;
     case kRainEnabled:
         g_cfg.rainEnabled = !g_cfg.rainEnabled;
         rain::UpdateConfig(RainCfg());
@@ -3766,9 +3776,15 @@ static void PaintSettings(HWND h) {
     if (!g_lite) {
         rows.clear();
         rows.push_back({RH, 0, [&](D2D1_RECT_F r) {
-            rlabel(r, T(L"Chuva no fundo", L"Rain in background", L"Lluvia en el fondo"), T(L"Ativa a chuva digital no papel de parede", L"Enable digital rain on the wallpaper", L"Activa la lluvia digital en el fondo de pantalla"));
-            rtoggle(kRainEnabled, r, g_cfg.rainEnabled);
+            rlabel(r, L"LiveWallpaper", T(L"Papel de parede animado, atrás dos ícones", L"Animated wallpaper, behind the icons", L"Fondo animado, detrás de los iconos"));
+            rseg(r, 330 * s, {T(L"Desligado", L"Off", L"Apagado"), L"Into_the_Matrix", L"The_Eye"}, g_cfg.eyeOn ? 2 : g_cfg.rainEnabled ? 1 : 0, kLive0);
         }});
+        if (g_cfg.eyeOn) {
+            rows.push_back({SH, 1, [&](D2D1_RECT_F r) {
+                rlabel(r, T(L"Grade de pontos", L"Dot grid", L"Rejilla de puntos"), T(L"O olho segue o cursor", L"The eye follows the cursor", L"El ojo sigue el cursor"));
+                rseg(r, 200 * s, {T(L"Fina", L"Fine", L"Fina"), T(L"Grossa", L"Coarse", L"Gruesa")}, (int)g_cfg.eyeGrid, kEyeGrid0);
+            }});
+        }
         if (g_cfg.rainEnabled) {
             rows.push_back({SH, 1, [&](D2D1_RECT_F r) {
                 rlabel(r, T(L"Cor da chuva", L"Rain color", L"Color de la lluvia"), T(L"Escolha a cor dos caracteres", L"Choose character color", L"Elige el color de los caracteres"));
