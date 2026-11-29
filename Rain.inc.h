@@ -358,7 +358,7 @@ inline float EyeScene(float x, float y, float sy, float ang, float* lit) { // sy
     if (y > -1.95f && inEll(x, y, -0.1f, 1.62f, 2.0f) && !inEll(x, y, -0.62f, 1.2f, 2.0f)) {
         float face = std::max(0.0f, -(x * x + y * y) / 9.0f + 1.0f); // mais perto do olho, mais luz na face
         *lit = std::min(1.0f, 0.25f + 0.75f * face * glow);
-        return 0.10f + 0.55f * face * glow;
+        return 0.03f + 0.22f * face * glow;
     }
     // torre: começa embaixo do berço dos chifres e alarga até o chão, com nervuras verticais
     if (y > 1.55f) {
@@ -369,21 +369,21 @@ inline float EyeScene(float x, float y, float sy, float ang, float* lit) { // sy
         if (fabsf(x) < hw || (spikes > 0 && fabsf(x) < 1.6f)) {
             float rib = 0.5f + 0.5f * cosf(x * 22.0f);
             *lit = 0.5f * glow;
-            return 0.008f + 0.02f * rib + 0.12f * glow * std::max(0.0f, 1.0f - (y - 1.55f) * 0.6f);
+            return 0.004f + 0.01f * rib + 0.05f * glow * std::max(0.0f, 1.0f - (y - 1.55f) * 0.6f);
         }
-        if (fabsf(x) < 1.75f && y < 1.9f) { *lit = 0.6f * glow; return 0.03f + 0.15f * glow; } // plataforma
+        if (fabsf(x) < 1.75f && y < 1.9f) { *lit = 0.6f * glow; return 0.01f + 0.06f * glow; } // plataforma
     }
     // horizonte com montanhas, chão escuro, céu de nuvens com halo vermelho perto do olho
     float hz = 0.42f + 0.08f * EyeFbm(x * 0.9f + 40, 3.0f) - 0.07f * EyeFbm(x * 2.5f + 9, 1.0f);
     if (sy > hz) {
-        float g = 0.03f + 0.05f * EyeFbm(x * 1.6f + 3, sy * 9.0f);
-        if (sy < hz + 0.035f) g += 0.07f;                       // borda clara do horizonte
+        float g = 0.008f + 0.02f * EyeFbm(x * 1.6f + 3, sy * 9.0f);
+        if (sy < hz + 0.035f) g += 0.03f;                       // borda clara do horizonte
         *lit = 0.15f * glow;
         return g;
     }
     float cloud = EyeFbm(x * 0.55f + 100, y * 1.1f + 50);
     *lit = std::min(1.0f, glow * 0.5f);
-    return 0.04f + 0.16f * cloud * cloud + 0.04f * glow * cloud;
+    return 0.01f + 0.06f * cloud * cloud + 0.02f * glow * cloud;
 }
 // Humor do olho: de vez em quando fica bravo (treme); raramente dá um susto (cresce, treme, olha os cantos,
 // encara o meio e volta). Tempos em segundos desde que a camada ligou.
@@ -460,7 +460,7 @@ inline void DrawEye(float elapsedMs) {
             if (v >= 0.03f) col = EyeColor(v);
             else if (scene) { // cenário em cinza; a luz do olho puxa para o laranja
                 float lit, U = R0 * 1.35f; v = EyeScene(px / U, py / U, py / (mh / 2), ang, &lit);
-                float gr = 0.30f + v, rr = gr + (1.0f - gr) * lit * 0.8f, gg = gr + (0.45f - gr) * lit * 0.8f, bb = gr * (1 - lit * 0.85f);
+                float gr = 0.14f + v, rr = gr + (0.55f - gr) * lit * 0.8f, gg = gr + (0.22f - gr) * lit * 0.8f, bb = gr * (1 - lit * 0.85f);
                 col = 0xFF000000u | (uint32_t)(std::min(1.0f, rr) * 255) << 16 | (uint32_t)(std::min(1.0f, gg) * 255) << 8 | (uint32_t)(std::max(0.0f, bb) * 255);
                 if (v < 0.03f) continue;
             } else continue;
