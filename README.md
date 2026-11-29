@@ -3,7 +3,7 @@
 <h3 align="center">Veja todos os seus arquivos de design no Windows,<br>mesmo sem os programas instalados.</h3>
 
 <p align="center">
-  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.4_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
+  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.5_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
 </p>
 
 ---
@@ -99,7 +99,7 @@ desligado nas Configurações.
 
 ## Instalar
 
-1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.4_x64.exe)** e abra. Não precisa de administrador.
+1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.5_x64.exe)** e abra. Não precisa de administrador.
 2. Pronto: as miniaturas aparecem conforme você navega pelas pastas.
 
 Para atualizar, o Vizu avisa sozinho quando sai versão nova. Para desinstalar, rode o instalador de novo ou use
@@ -160,7 +160,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 
 - Compilar no Linux: `./build.sh` (MinGW `g++-mingw-w64-x86-64-posix`; os headers mais novos do mingw-w64 estão em `third_party/`).
 - O GitHub Actions compila a cada envio e publica o instalador como artefato (`.github/workflows/build.yml`).
-- Instalação silenciosa: `Vizu_Setup_19.8.4_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
+- Instalação silenciosa: `Vizu_Setup_19.8.5_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
 - Diagnóstico de um arquivo: `Vizu.exe /diag "arquivo"` ou arraste o arquivo sobre `diagnostico.bat`. Sem arquivo (`Vizu.exe /diag` ou dois cliques no `.bat`): diagnóstico do Espaço e do Alt.
 - A biblioteca `DesignThumbs.dll` (miniaturas do Explorer) e a chave de registro `HKCU\Software\DesignThumbs` mantêm o
   nome antigo, para não quebrar as miniaturas nem as configurações de quem já usa.
@@ -169,6 +169,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 <details>
 <summary><b>Histórico de versões</b></summary>
 
+- **v19.8.5** — The_Eye: tamanho do olho de 30% a 100% no Avançado. De vez em quando o olho fica bravo, com fogo mais forte e a imagem tremendo; raramente dá um susto: cresce rápido, treme, olha os quatro cantos, encara o meio e volta ao tamanho normal. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.5/Vizu_Setup_19.8.5_x64.exe)
 - **v19.8.4** — WallEngine: a chave Chuva no fundo virou o seletor LiveWallpaper, com Desligado, Into_the_Matrix (a chuva digital) e The_Eye, um olho em chamas desenhado em pontos com tons de fogo, que oscila no centro da tela e segue o cursor. O The_Eye tem grade fina (pontos acesos ou apagados) ou grossa (pontos de tamanho variável). [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.4/Vizu_Setup_19.8.4_x64.exe)
 - **v19.8.3** — Fundo das Configurações em preto a 85%, como no tutorial: dá para ver o que está atrás. Calendário no fundo: em 0% de opacidade o box some e ficam só os números (passos de 5%), e passar o mouse num dia mostra a bolinha branca com o número preto. O relógio anexado à barra de tarefas não some nem pisca mais com Win+D, troca de janelas ou print. Correções encontradas na revisão do código: leituras fora do limite em PDFs malformados e um caso de ponteiro nulo ao converter documentos do Office. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.3/Vizu_Setup_19.8.3_x64.exe)
 - **v19.8.2** — Calendário no fundo não some mais ao clicar na área de trabalho ou em "Mostrar área de trabalho", e a cor escolhida para o box aparece fiel. WallClock funciona com qualquer fonte do seletor, inclusive itálicos, negritos e fontes do Adobe Fonts; o quadro Exemplo do seletor volta a mostrar a prévia. O tutorial usa o menu circular de verdade. O tempo da barra de gravação não corta mais o último número e ficou um pouco menor. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.2/Vizu_Setup_19.8.2_x64.exe)
