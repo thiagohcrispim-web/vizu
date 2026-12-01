@@ -281,3 +281,9 @@ arquivos: Vizu.cpp
 exigido: \{kWDisk, kWPerf, kWAi, kWBat, kWMusic\}
 motivo: os presets das Configurações desligam todos os widgets; sem kWMusic o widget de música ficava ligado sozinho
 origem: v19.8.x (widget de música, fase 3)
+
+id: musica-dica-atualiza
+arquivos: MusicUi.inc.h
+exigido: TTM_UPDATETIPTEXTW
+motivo: a dica da versão anexada é redesenhada a cada 1 s; ela precisa só trocar o texto (TTM_UPDATETIPTEXTW). Adicionar a ferramenta de novo a cada segundo (TTM_ADDTOOLW) acumula dicas repetidas
+origem: v19.8.x (widget de música, fase 3)

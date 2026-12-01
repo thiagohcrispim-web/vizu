@@ -87,6 +87,26 @@ static void MusicCover(ui::Painter& p, const media::Player& pl, D2D1_RECT_F r, f
     if (bmp) bmp->Release();
 }
 
+// Dica ao passar o mouse na versão anexada (título, artista, player e tempo). Tooltip padrão do Windows,
+// presa à janela do widget: some junto com ela.
+static HWND g_musicTip = nullptr, g_musicTipOwner = nullptr;
+static void MusicTip(Widget& wd, const std::wstring& text) {
+    if (g_musicTip && (g_musicTipOwner != wd.wnd || !IsWindow(g_musicTip))) g_musicTip = nullptr; // a janela do widget foi recriada
+    if (text.empty()) { if (g_musicTip) { DestroyWindow(g_musicTip); g_musicTip = nullptr; } return; }
+    TOOLINFOW ti = {};
+    ti.cbSize = sizeof(ti); ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS; ti.hwnd = wd.wnd; ti.uId = (UINT_PTR)wd.wnd;
+    ti.lpszText = (LPWSTR)text.c_str();
+    if (!g_musicTip) {
+        INITCOMMONCONTROLSEX ic = {sizeof(ic), ICC_WIN95_CLASSES}; InitCommonControlsEx(&ic);
+        g_musicTip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                                     CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, wd.wnd, nullptr, g_inst, nullptr);
+        if (!g_musicTip) return;
+        g_musicTipOwner = wd.wnd;
+        SendMessageW(g_musicTip, TTM_SETMAXTIPWIDTH, 0, 420);
+        SendMessageW(g_musicTip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    } else SendMessageW(g_musicTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti); // atualiza o tempo mesmo com a dica aberta
+}
+
 // Janela sem nada para mostrar (anexado e nada tocando): some da barra.
 static void MusicHide(Widget& wd) {
     fmt::Canvas cv(1, 1);
@@ -100,7 +120,14 @@ static void MusicHide(Widget& wd) {
 // Anexado à barra: barrinhas (estado e troca de player), anterior, tocar/pausar, próxima e um fio de progresso.
 static void MusicRenderDocked(Widget& wd, const RECT& tb, const media::Snapshot& snap) {
     const media::Player* pl = MusicPick(snap);
-    if (!pl) { MusicHide(wd); return; }
+    if (!pl) { MusicTip(wd, L""); MusicHide(wd); return; }
+    {
+        std::wstring tip = pl->title.empty() ? T(L"Sem título", L"Untitled", L"Sin título") : pl->title;
+        tip += L"\n" + (pl->artist.empty() ? MusicAppName(pl->app) : pl->artist + L" · " + MusicAppName(pl->app));
+        tip += L"\n" + (pl->duration ? MusicTime(pl->position) + L" / " + MusicTime(pl->duration) : std::wstring(T(L"Ao vivo", L"Live", L"En vivo")));
+        if (snap.players.size() > 1) tip += T(L"\nClique nas barrinhas para trocar de player", L"\nClick the bars to switch player", L"\nHaz clic en las barras para cambiar de reproductor");
+        MusicTip(wd, tip);
+    }
     float s = (tb.bottom - tb.top) / 48.0f;
     bool dk = TaskbarDark();
     D2D1_COLOR_F text = dk ? ui::Rgba(0xFFFFFF, 0.95f) : ui::Rgba(0x1D1D1F), off = dk ? ui::Rgba(0xFFFFFF, 0.32f) : ui::Rgba(0x000000, 0.3f);
@@ -160,15 +187,17 @@ static void MusicRender(Widget& wd) {
     media::Snapshot snap = g_music.Get();
     RECT tb{};
     if (wd.docked && TaskbarRect(&tb)) { MusicRenderDocked(wd, tb, snap); return; }
+    MusicTip(wd, L""); // solto: o cartão já mostra tudo
     const media::Player* pl = MusicPick(snap);
+    bool compact = pl && ReadDword(L"MusicCompact", 0); // uma linha: capa, título/artista e os três botões
     const ui::Theme& th = g_theme;
     ClColors c = ClPalette(th);
     float s = GetDpiForWindow(wd.wnd) / 96.0f;
     D2D1_COLOR_F surface = th.classic ? ui::Rgba(0x353A42) : th.neon ? ui::Rgba(0x121215, 0.96f) : th.dark ? ui::Rgba(0x1F1F22, 0.97f) : ui::Rgba(0xFFFFFF, 0.97f);
     D2D1_COLOR_F hi = g_cfg.themeMode == ui::kThemeDark ? th.text : c.accent;
-    float M = 14 * s, W = 300 * s;
-    bool chips = pl && snap.players.size() > 1;
-    float H = (pl ? 12 + 64 + 12 + 18 + 8 + 40 + (chips ? 10 + 26 : 0) + 12 : 76) * s;
+    float M = 14 * s, W = (compact ? 320 : 300) * s;
+    bool chips = pl && !compact && snap.players.size() > 1;
+    float H = (compact ? 52 : pl ? 12 + 64 + 12 + 18 + 8 + 40 + (chips ? 10 + 26 : 0) + 12 : 76) * s;
     UINT Wt = (UINT)(W + 2 * M), Ht = (UINT)(H + 2 * M);
     fmt::Canvas cv(Wt, Ht);
     if (!cv.rt) return;
@@ -179,7 +208,7 @@ static void MusicRender(Widget& wd) {
     ui::g_tokens = tk;
     ui::Painter p(rt, g_dw, th, tk, s);
     D2D1_RECT_F card = D2D1::RectF(M, M, M + W, M + H);
-    float rad = 14 * s;
+    float rad = (compact ? 12 : 14) * s;
     p.Shadow(card, rad);
     p.Fill(card, rad, surface);
     p.Stroke(card, rad, c.line, 1 * s);
@@ -190,6 +219,26 @@ static void MusicRender(Widget& wd) {
         ClText(p, T(L"Nada tocando", L"Nothing playing", L"Nada sonando"), D2D1::RectF(x, card.top + 16 * s, xr, card.top + 36 * s), 13.5f, th.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
         ClText(p, T(L"Abra o Spotify, o YouTube ou outro player", L"Open Spotify, YouTube or another player", L"Abre Spotify, YouTube u otro reproductor"),
                D2D1::RectF(x, card.top + 38 * s, xr, card.top + 58 * s), 12, th.text2, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else if (compact) {
+        wd.rItems.assign(5, D2D1::RectF(0, 0, 0, 0));
+        float cy = (card.top + card.bottom) / 2, B = 32 * s;
+        MusicCover(p, *pl, D2D1::RectF(x - 4 * s, cy - 18 * s, x + 32 * s, cy + 18 * s), 8 * s, c.panel, th.text2);
+        bool en[3] = {pl->can.prev, pl->can.toggle || pl->can.play || pl->can.pause, pl->can.next};
+        int glyph[3] = {0, pl->playing() ? 2 : 1, 3};
+        float bx = xr - 3 * B + 4 * s;
+        for (int i = 0; i < 3; ++i) {
+            D2D1_RECT_F r = D2D1::RectF(bx + i * B, cy - B / 2, bx + (i + 1) * B, cy + B / 2);
+            wd.rItems[i] = en[i] ? r : D2D1::RectF(0, 0, 0, 0);
+            if (en[i] && wd.hot == i + 1) p.Fill(r, B / 2, c.hover);
+            MusicGlyph(p, glyph[i], (r.left + r.right) / 2, cy, (i == 1 ? 15 : 12) * s, en[i] ? th.text : c.box);
+        }
+        float tx = x + 42 * s, tr = bx - 6 * s;
+        ClText(p, pl->title.empty() ? T(L"Sem título", L"Untitled", L"Sin título") : pl->title, D2D1::RectF(tx, cy - 17 * s, tr, cy + 1 * s), 13, th.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        ClText(p, pl->artist.empty() ? MusicAppName(pl->app) : pl->artist, D2D1::RectF(tx, cy + 1 * s, tr, cy + 17 * s), 11.5f, th.text2);
+        D2D1_RECT_F line = D2D1::RectF(card.left + 10 * s, card.bottom - 3 * s, card.right - 10 * s, card.bottom - 1.5f * s); // fio de progresso
+        float f = pl->duration ? (float)((double)pl->position / pl->duration) : 1.0f;
+        p.Fill(line, 1 * s, c.track);
+        if (f > 0) p.Fill(D2D1::RectF(line.left, line.top, line.left + (line.right - line.left) * min(1.0f, f), line.bottom), 1 * s, pl->playing() ? hi : c.used);
     } else {
         wd.rItems.assign(5, D2D1::RectF(0, 0, 0, 0));
         MusicCover(p, *pl, D2D1::RectF(x, y, x + 64 * s, y + 64 * s), 10 * s, c.panel, th.text2);

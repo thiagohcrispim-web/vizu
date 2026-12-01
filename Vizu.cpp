@@ -2874,7 +2874,7 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kTogPicker, kBtnFolders, kLangPt, kLangEn, kLangEs, kTogUpdate, kBtnUpdate, kTheme0, kTheme1, kTheme2, kTheme3, kWebpMinus, kWebpPlus, kTogTray, kTogTempDel, kNeon0, kNeon1, kNeon2, kNeon3, kNeon4, kNeon5, kNeonRgb,
        kClockOn, kClockFont, kPomoT0, kPomoT1, kPomoT2, kPomoC0, kPomoC1, kPomoC2, kPomoC3, kTheftHist, kUiFont, kOcrOn, kOcrKeep, kOcrJoin, kOcrLang, kClk100, kClk90, kClk70, kClockDock, kSte, kTheme4, kTheftOn, kFocoOn, kAgendaOn, kVecText, kVecCurves, kSysToggle,
        kClOpen, kAge1, kAge7, kAge30, kTogCleanBin, kTogDiskW, kTogDiskWarn, kDiskLimMinus, kDiskLimPlus, kDiskAll0, kDiskAll1, kTogPerfW, kTogAiW, kTogBatW, kAiInstall, kAiEdge0, kAiEdge1, kAiEdge2, kAiEdge3, kAiRecenter, kAiShowLeft, kAiWarnMinus, kAiWarnPlus, kAiCritMinus, kAiCritPlus, kAiLimReset,
-       kAiWeek0, kAiWeek1, kAiWeek2, kAiShow0, kAiShow1, kAiShow2, kAiHideFull, kAiNotify, kAiSound, kAiPreview, kAiSize0, kAiSize1, kAiSize2, kTogBatDock, kTogMusicW, kTogMusicDock, kTogClockClean, kPrimao,
+       kAiWeek0, kAiWeek1, kAiWeek2, kAiShow0, kAiShow1, kAiShow2, kAiHideFull, kAiNotify, kAiSound, kAiPreview, kAiSize0, kAiSize1, kAiSize2, kTogBatDock, kTogMusicW, kTogMusicDock, kTogMusicCompact, kTogClockClean, kPrimao,
        kPreset0, kPreset1, kPreset2, kTogOcrBtn, kHkOcr, kHkClean, kRecOpen, kTogRecBtn, kHkRec, kAdv0, kAdv1, kAdv2, kAdv3, kAdv4, kAdv5, kLinkAbout, kLinkThanks, kBack, kBtnUninstall, kBtnLiteUpgrade, kTogChat, kChatEdit, kRingReset, kInspect, kTogReports, kLinkTerms,
        // Chuva digital (tema Classic) - PLANO-CHUVA-DIGITAL
        kRainEnabled, kRainColor0, kRainColor1, kRainColor2, kRainColor3, kRainColor4, kRainColorCustom,
@@ -3248,6 +3248,7 @@ static void SettingsAction(int id) {
     case kAiPreview: NotchToastShow(0, 0, true); return;
     case kAiSize0: case kAiSize1: case kAiSize2: WriteDword(L"AiSize", (DWORD)(id - kAiSize0)); NotchApply(); return;
     case kTogMusicW: WriteDword(L"MusicWidget", !WidgetOn(kWMusic)); WidgetEnable(kWMusic, WidgetOn(kWMusic)); return;
+    case kTogMusicCompact: WriteDword(L"MusicCompact", !ReadDword(L"MusicCompact", 0)); WidgetsRenderAll(); return;
     case kTogMusicDock: if (!WidgetOn(kWMusic)) { WriteDword(L"MusicDocked", !ReadDword(L"MusicDocked", 0)); return; } WidgetDock(kWMusic, !g_wd[kWMusic].docked); return;
     case kTogBatDock: if (!WidgetOn(kWBat)) { WriteDword(L"BatDocked", !ReadDword(L"BatDocked", 0)); return; } WidgetDock(kWBat, !g_wd[kWBat].docked); return;
     case kTogDiskWarn: WriteDword(L"DiskWarn", !ReadDword(L"DiskWarn", 1)); WidgetsRenderAll(); return;
@@ -3743,6 +3744,8 @@ static void PaintSettings(HWND h) {
     rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de música", L"Music widget", L"Widget de música"), T(L"Mostra e controla o que está tocando no Spotify, YouTube e outros", L"Shows and controls what's playing on Spotify, YouTube and others", L"Muestra y controla lo que suena en Spotify, YouTube y otros")); rtoggle(kTogMusicW, r, WidgetOn(kWMusic)); }});
     if (WidgetOn(kWMusic))
         rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"Só voltar, tocar/pausar e avançar, ao lado da bandeja", L"Just previous, play/pause and next, next to the tray", L"Solo anterior, reproducir/pausar y siguiente, junto a la bandeja")); rtoggle(kTogMusicDock, r, ReadDword(L"MusicDocked", 0) != 0); }});
+    if (WidgetOn(kWMusic) && !ReadDword(L"MusicDocked", 0))
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Uma linha: capa, música e os três botões", L"One line: cover, song and the three buttons", L"Una línea: portada, canción y los tres botones")); rtoggle(kTogMusicCompact, r, ReadDword(L"MusicCompact", 0) != 0); }});
     drawSection(T(L"Monitor", L"Monitor", L"Monitor"), rows);
     } // !g_lite
 
