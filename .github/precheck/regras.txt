@@ -239,3 +239,21 @@ arquivos: PdfEdit.h
 proibido: \(const char\*\)&data\[
 motivo: &data[data.size()] é acesso fora do vetor em PDFs truncados. Use data.data() + deslocamento já limitado
 origem: v19.8.3
+
+id: midia-ordem-vtable-sessao
+arquivos: Media.inc.h
+exigido: (?s)get_SourceAppUserModelId\(.*?TryGetMediaPropertiesAsync\(.*?GetTimelineProperties\(.*?GetPlaybackInfo\(.*?TryPlayAsync\(.*?TryPauseAsync\(.*?TryStopAsync\(.*?TryRecordAsync\(.*?TryFastForwardAsync\(.*?TryRewindAsync\(.*?TrySkipNextAsync\(.*?TrySkipPreviousAsync\(.*?TryChangeChannelUpAsync\(.*?TryChangeChannelDownAsync\(.*?TryTogglePlayPauseAsync\(.*?TryChangeAutoRepeatModeAsync\(.*?TryChangePlaybackRateAsync\(.*?TryChangeShuffleActiveAsync\(.*?TryChangePlaybackPositionAsync\(
+motivo: as interfaces WinRT do widget de música são declaradas à mão; a ordem dos métodos da sessão precisa ser a do windows.media.control.idl (SDK 10.0.26100.0). Fora de ordem, "próxima" pode virar "parar" sem erro de compilação
+origem: v19.8.x (widget de música, fase 1)
+
+id: midia-ordem-vtable-controles
+arquivos: Media.inc.h
+exigido: (?s)get_IsPlayEnabled\(.*?get_IsPauseEnabled\(.*?get_IsStopEnabled\(.*?get_IsRecordEnabled\(.*?get_IsFastForwardEnabled\(.*?get_IsRewindEnabled\(.*?get_IsNextEnabled\(.*?get_IsPreviousEnabled\(.*?get_IsChannelUpEnabled\(.*?get_IsChannelDownEnabled\(.*?get_IsPlayPauseToggleEnabled\(.*?get_IsShuffleEnabled\(.*?get_IsRepeatEnabled\(.*?get_IsPlaybackRateEnabled\(.*?get_IsPlaybackPositionEnabled\(
+motivo: ordem dos 15 booleanos de PlaybackControls conforme windows.media.control.idl. Fora de ordem, o widget mostra botões que o player não aceita
+origem: v19.8.x (widget de música, fase 1)
+
+id: midia-iid-gerenciador
+arquivos: Media.inc.h
+exigido: IID_ISessionManagerStatics = \{0x2050C4EE, 0x11A0, 0x57DE, \{0xAE, 0xD7, 0xC9, 0x7C, 0x70, 0x33, 0x82, 0x45\}\}
+motivo: IID de IGlobalSystemMediaTransportControlsSessionManagerStatics conforme windows.media.control.idl. IID errado = widget sempre vazio
+origem: v19.8.x (widget de música, fase 1)

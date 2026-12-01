@@ -56,6 +56,12 @@ jobs:
           x86_64-w64-mingw32-g++ -O2 -std=c++20 -DUNICODE -D_UNICODE -static -municode -Ithird_party/mingw-w64-headers -o build/record-tests.exe tests/record_tests.cpp -ld3d11 -ldxgi -lmfplat -lmfreadwrite -lmfuuid -lole32 -luuid -lgdi32 -lshell32
           WINEDEBUG=-all timeout 120 wine build/record-tests.exe
 
+      # Widget de música: sem player (ou sem a API, no Wine) o motor devolve vazio, sem travar nem cair.
+      - name: Testar o motor de mídia
+        run: |
+          x86_64-w64-mingw32-g++ -O2 -std=c++20 -DUNICODE -D_UNICODE -static -municode -Ithird_party/mingw-w64-headers -o build/media-tests.exe tests/media_tests.cpp -lole32 -luuid -lruntimeobject -lshcore
+          WINEDEBUG=-all timeout 120 wine build/media-tests.exe
+
       # PDF -> PPT: texto editável, vetores no fundo, texto girado no fundo, Form XObject, camada de scan.
       - name: Testar PDF para PPT
         run: |

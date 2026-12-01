@@ -2851,6 +2851,7 @@ static bool AutostartEnabled();
 
 #include "Clock.inc.h"
 #include "OcrUi.inc.h"
+#include "Media.inc.h"  // motor do widget de música (fase 1: ainda sem interface)
 #include "RecordUi.inc.h"
 #include "Agenda.inc.h"
 #include "WallCal.inc.h"
