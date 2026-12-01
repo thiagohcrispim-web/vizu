@@ -584,14 +584,14 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (k == kWBat && ++batTick % 60 == 0) BatRefresh(h);
             if (wd.docked && !wd.open) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             if (wd.open && wd.leaveAt && GetTickCount64() > wd.leaveAt) { wd.open = false; wd.leaveAt = 0; wd.hot = 0; wd.mode = 0; }
-            static int tick = 0;
-            if (k == kWPerf || k == kWMusic || wd.open || ++tick % 30 == 0) WidgetRender(k); // disco: muda devagar
-            // Re-arm timer with visibility awareness
-            bool visible = IsWindowVisible(h) && !IsIconic(h);
-            // Check if fullscreen app is running (pause condition)
+            // Programa em tela cheia (jogo, vídeo, a captura de tela do Windows): não redesenha, mas o relógio de 1 s
+            // continua. Antes ele era desligado aqui e nada o religava: o widget parava de vez e, anexado, sumia atrás da barra.
             HWND fg = GetForegroundWindow();
             bool fullscreen = false;
-            if (fg && fg != h) {
+            wchar_t fgCls[32] = L"";
+            if (fg) GetClassNameW(fg, fgCls, 32);
+            bool shell = !wcscmp(fgCls, L"Progman") || !wcscmp(fgCls, L"WorkerW") || !wcscmp(fgCls, L"Shell_TrayWnd") || !wcscmp(fgCls, L"Shell_SecondaryTrayWnd");
+            if (fg && fg != h && !shell) { // a área de trabalho cobre o monitor inteiro, mas não é tela cheia
                 RECT fgRect;
                 MONITORINFO mi = {sizeof(mi)};
                 if (GetWindowRect(fg, &fgRect) && GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mi)) {
@@ -601,8 +601,10 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 }
             }
-            WidgetSetTimer(h, k, visible && !fullscreen);
+            static int tick = 0;
+            if (!fullscreen && (k == kWPerf || k == kWMusic || wd.open || ++tick % 30 == 0)) WidgetRender(k); // disco: muda devagar
         }
+        if (wp == 3) WidgetRender(k); // música anexada: animação das barrinhas
         return 0;
     case WM_MOUSEMOVE: {
         POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -673,6 +675,28 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+// Widgets anexados voltam para cima da barra de tarefas na hora em que o Windows a traz para a frente
+// (Win+D, Alt+Tab, captura de tela), como o relógio anexado (ClockHooks). Sem isso sumiam até o próximo segundo, ou de vez.
+static void WidgetsRaise() {
+    for (int k = 0; k < kWCount; ++k) {
+        Widget& wd = g_wd[k];
+        if (wd.wnd && wd.docked && !wd.open && IsWindowVisible(wd.wnd) && ClockCovered(wd.wnd))
+            SetWindowPos(wd.wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+static void CALLBACK WidgetZEvent(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { WidgetsRaise(); }
+static HWINEVENTHOOK g_wHooks[3];
+static void WidgetHooks() {
+    bool any = false;
+    for (int k = 0; k < kWCount; ++k) any |= g_wd[k].wnd && g_wd[k].docked;
+    if (any == (g_wHooks[0] != nullptr)) return;
+    for (auto& hk : g_wHooks) if (hk) { UnhookWinEvent(hk); hk = nullptr; }
+    if (!any) return;
+    g_wHooks[0] = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WidgetZEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    g_wHooks[1] = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, WidgetZEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    g_wHooks[2] = SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER, nullptr, WidgetZEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+}
+
 static bool WidgetOn(int k) { return !g_lite && ReadDword(WKey(k), 0) != 0; }
 
 static void WidgetSetTimer(HWND h, int k, bool visible) {
@@ -689,7 +713,7 @@ static void WidgetSetTimer(HWND h, int k, bool visible) {
 static void WidgetEnable(int k, bool on) {
     if (k == kWAi) { NotchEnable(on && !g_lite); return; }
     Widget& wd = g_wd[k];
-    if (!on || g_lite) { if (wd.wnd) { KillTimer(wd.wnd, 1); DestroyWindow(wd.wnd); wd.wnd = nullptr; } if (k == kWMusic) g_music.Stop(); return; }
+    if (!on || g_lite) { if (wd.wnd) { KillTimer(wd.wnd, 1); KillTimer(wd.wnd, 3); DestroyWindow(wd.wnd); wd.wnd = nullptr; } wd.docked = false; if (k == kWMusic) g_music.Stop(); WidgetHooks(); return; }
     if (wd.wnd) { WidgetRender(k); return; }
     static bool reg = false;
     if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = WidgetProc; wc.hInstance = g_inst; wc.lpszClassName = L"VizuWidget"; RegisterClassW(&wc); reg = true; }
@@ -718,6 +742,7 @@ static void WidgetEnable(int k, bool on) {
     WidgetRender(k);
     ShowWindow(wd.wnd, SW_SHOWNOACTIVATE);
     WidgetSetTimer(wd.wnd, k, true); // visible = true initially
+    WidgetHooks();
 }
 
 static void WidgetDock(int k, bool on) {

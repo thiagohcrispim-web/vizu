@@ -90,7 +90,10 @@ static void MusicCover(ui::Painter& p, const media::Player& pl, D2D1_RECT_F r, f
 // Dica ao passar o mouse na versão anexada (título, artista, player e tempo). Tooltip padrão do Windows,
 // presa à janela do widget: some junto com ela.
 static HWND g_musicTip = nullptr, g_musicTipOwner = nullptr;
+static std::wstring g_musicTipText;
 static void MusicTip(Widget& wd, const std::wstring& text) {
+    if (g_musicTip && text == g_musicTipText && g_musicTipOwner == wd.wnd && IsWindow(g_musicTip)) return; // nada mudou (a animação redesenha várias vezes por segundo)
+    g_musicTipText = text;
     if (g_musicTip && (g_musicTipOwner != wd.wnd || !IsWindow(g_musicTip))) g_musicTip = nullptr; // a janela do widget foi recriada
     if (text.empty()) { if (g_musicTip) { DestroyWindow(g_musicTip); g_musicTip = nullptr; } return; }
     TOOLINFOW ti = {};
@@ -118,9 +121,15 @@ static void MusicHide(Widget& wd) {
 }
 
 // Anexado à barra: barrinhas (estado e troca de player), anterior, tocar/pausar, próxima e um fio de progresso.
-static void MusicRenderDocked(Widget& wd, const RECT& tb, const media::Snapshot& snap) {
+static void MusicRenderDocked(Widget& wd, const RECT& tb, media::Snapshot snap) {
     const media::Player* pl = MusicPick(snap);
-    if (!pl) { MusicTip(wd, L""); MusicHide(wd); return; }
+    // Some da barra só depois de 3 leituras seguidas sem player (~3 s): uma consulta que falha ou demora não pisca o widget.
+    static int emptyRuns = 0;
+    static media::Snapshot lastGood;
+    if (!pl) {
+        if (++emptyRuns < 3 && MusicPick(lastGood)) { snap = lastGood; pl = MusicPick(snap); }
+        else { MusicTip(wd, L""); MusicHide(wd); KillTimer(wd.wnd, 3); return; }
+    } else { emptyRuns = 0; lastGood = snap; }
     {
         std::wstring tip = pl->title.empty() ? T(L"Sem título", L"Untitled", L"Sin título") : pl->title;
         tip += L"\n" + (pl->artist.empty() ? MusicAppName(pl->app) : pl->artist + L" · " + MusicAppName(pl->app));
@@ -131,7 +140,11 @@ static void MusicRenderDocked(Widget& wd, const RECT& tb, const media::Snapshot&
     float s = (tb.bottom - tb.top) / 48.0f;
     bool dk = TaskbarDark();
     D2D1_COLOR_F text = dk ? ui::Rgba(0xFFFFFF, 0.95f) : ui::Rgba(0x1D1D1F), off = dk ? ui::Rgba(0xFFFFFF, 0.32f) : ui::Rgba(0x000000, 0.3f);
-    D2D1_COLOR_F hi = g_cfg.themeMode == ui::kThemeWindows ? g_theme.accent : dk ? ui::Rgba(0x7FD1C7) : ui::Rgba(0x1F7A70);
+    // Cor do tema escolhido (Crispy: a cor neon; Windows: a cor de destaque; Classic: laranja). Se ela sumir na barra
+    // (tema Claro tem destaque quase preto; numa barra escura não aparece), usa a cor do texto da barra.
+    D2D1_COLOR_F hi = g_theme.accent;
+    float lum = 0.2126f * hi.r + 0.7152f * hi.g + 0.0722f * hi.b;
+    if (dk ? lum < 0.28f : lum > 0.78f) hi = text;
     D2D1_COLOR_F hover = ui::Rgba(dk ? 0xFFFFFF : 0x000000, 0.1f);
     float B = 30 * s, G = 2 * s;
     UINT Wt = (UINT)(4 * B + 3 * G + 8 * s), Ht = (UINT)((tb.bottom - tb.top) * 0.86f);
@@ -149,10 +162,14 @@ static void MusicRenderDocked(Widget& wd, const RECT& tb, const media::Snapshot&
     D2D1_RECT_F who = D2D1::RectF(x, cy - B / 2, x + B, cy + B / 2);
     wd.rItems[kMWho] = who;
     if (wd.hot == kMWho + 1 && snap.players.size() > 1) p.Fill(who, 6 * s, hover);
-    static const float kEq[4][3] = {{.35f, .9f, .55f}, {.8f, .45f, .95f}, {.55f, 1.f, .4f}, {1.f, .6f, .75f}};
-    int ph = (int)(GetTickCount64() / 1000 % 4);
+    // Barrinhas: ondas suaves com velocidades diferentes, redesenhadas ~25 vezes por segundo enquanto toca.
+    // "Efeitos de animação" desligado no Windows: param em alturas fixas.
+    BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+    double t = GetTickCount64() / 1000.0;
+    static const double kSpeed[3] = {5.1, 7.3, 6.2}, kPhase[3] = {0.0, 1.7, 3.4};
     for (int i = 0; i < 3; ++i) {
-        float hh = (pl->playing() ? kEq[ph][i] : 0.33f) * 12 * s, bx = who.left + 9 * s + i * 5 * s;
+        double wave = anim ? 0.5 + 0.5 * std::sin(t * kSpeed[i] + kPhase[i]) * (0.75 + 0.25 * std::sin(t * 1.3 + i)) : (i == 1 ? 0.9 : 0.55);
+        float hh = (pl->playing() ? (float)(0.25 + 0.75 * wave) : 0.33f) * 12 * s, bx = who.left + 9 * s + i * 5 * s;
         p.Fill(D2D1::RectF(bx, cy + 6 * s - hh, bx + 3 * s, cy + 6 * s), 1 * s, pl->playing() ? hi : off);
     }
     if (snap.players.size() > 1) { // número de players: clique troca
@@ -180,13 +197,19 @@ static void MusicRenderDocked(Widget& wd, const RECT& tb, const media::Snapshot&
     if (FAILED(cv.Finish(&bmp)) || !bmp) return;
     LONG px = max(tb.left + 4, min(tb.right - (LONG)Wt - 4, wd.ax)), py = tb.top + ((tb.bottom - tb.top) - (LONG)Ht) / 2;
     WidgetPresent(wd, bmp, px, py, Wt, Ht);
+    if (pl->playing() && anim) SetTimer(wd.wnd, 3, 40, nullptr); // liga/mantém a animação
+    else KillTimer(wd.wnd, 3);
 }
 
 // Cartão flutuante: capa, player, título, artista, barra de posição, controles e chips dos players.
 static void MusicRender(Widget& wd) {
     media::Snapshot snap = g_music.Get();
     RECT tb{};
-    if (wd.docked && TaskbarRect(&tb)) { MusicRenderDocked(wd, tb, snap); return; }
+    if (wd.docked) { // sem a barra (Explorer reiniciando): mantém o último desenho em vez de virar cartão solto
+        if (TaskbarRect(&tb)) MusicRenderDocked(wd, tb, snap);
+        return;
+    }
+    KillTimer(wd.wnd, 3);
     MusicTip(wd, L""); // solto: o cartão já mostra tudo
     const media::Player* pl = MusicPick(snap);
     bool compact = pl && ReadDword(L"MusicCompact", 0); // uma linha: capa, título/artista e os três botões

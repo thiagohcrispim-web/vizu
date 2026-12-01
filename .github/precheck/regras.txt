@@ -287,3 +287,15 @@ arquivos: MusicUi.inc.h
 exigido: TTM_UPDATETIPTEXTW
 motivo: a dica da versão anexada é redesenhada a cada 1 s; ela precisa só trocar o texto (TTM_UPDATETIPTEXTW). Adicionar a ferramenta de novo a cada segundo (TTM_ADDTOOLW) acumula dicas repetidas
 origem: v19.8.x (widget de música, fase 3)
+
+id: widget-timer-tela-cheia
+arquivos: Widgets.inc.h
+proibido: WidgetSetTimer\(h, k, visible && !fullscreen\)
+motivo: o relógio de 1 s dos widgets era desligado quando um programa ficava em tela cheia (inclusive a captura de tela) e nada o religava: o widget parava de atualizar e, anexado, sumia atrás da barra. Em tela cheia só pule o desenho
+origem: v19.8.6
+
+id: widget-anexado-eventos
+arquivos: Widgets.inc.h
+exigido: SetWinEventHook\(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WidgetZEvent
+motivo: widgets anexados (música, bateria, desempenho) precisam voltar para cima da barra na hora em que o Windows a traz para a frente (print, Win+D, Alt+Tab), como o relógio
+origem: v19.8.6
