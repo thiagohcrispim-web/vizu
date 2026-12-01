@@ -12,12 +12,18 @@
 // Os dois endpoints não são documentados: se mudarem, o widget mostra "sem leitura" em vez de inventar número.
 //
 // Bateria: o Windows guarda o nível de bateria que o aparelho Bluetooth informa numa propriedade do dispositivo
-// ({104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2). Só aparelhos que seguem o padrão Bluetooth aparecem; mouses e fones
-// com receptor USB próprio (Logitech, Razer...) usam protocolos de cada marca e ficam de fora.
+// ({104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2). Aparelhos com receptor USB de 2,4 GHz são lidos de duas formas, só
+// com pedidos de LEITURA (nada é gravado no aparelho):
+//   - HID padrão: itens Battery Strength (página 0x06, uso 0x20) ou Battery System (página 0x85, usos 0x64/0x65).
+//   - Logitech HID++ 2.0 (VID 046D, relatório longo 0x11): recursos 0x1004 Unified Battery, 0x1000 Battery Status,
+//     0x1001 Battery Voltage e 0x1F20 ADC (fones). Nome pelo recurso 0x0005.
+// Razer, SteelSeries e outros protocolos próprios continuam de fora.
 
 #include <setupapi.h>
 #include <mmsystem.h>
 #include <devpropdef.h>
+#include <hidsdi.h>
+#include <hidpi.h>
 #include <mutex>
 #include <atomic>
 
@@ -254,7 +260,7 @@ static const wchar_t* AiStateText(int state, int i) {
     }
 }
 
-// ---------- Bateria Bluetooth ----------
+// ---------- Bateria (Bluetooth e receptores USB) ----------
 
 struct BatDev { std::wstring name; int pct = -1; };
 static std::mutex g_batMx;
@@ -271,6 +277,160 @@ static std::wstring BatStrProp(HDEVINFO di, SP_DEVINFO_DATA* dd, const DEVPROPKE
     return L"";
 }
 
+// ---------- Bateria por HID (receptores 2,4 GHz) ----------
+// hid.dll carregada na hora: só usa as funções se existirem.
+struct BatHidApi {
+    void(__stdcall* GetHidGuid)(GUID*) = nullptr;
+    BOOLEAN(__stdcall* GetAttributes)(HANDLE, PHIDD_ATTRIBUTES) = nullptr;
+    BOOLEAN(__stdcall* GetPreparsed)(HANDLE, PHIDP_PREPARSED_DATA*) = nullptr;
+    BOOLEAN(__stdcall* FreePreparsed)(PHIDP_PREPARSED_DATA) = nullptr;
+    BOOLEAN(__stdcall* GetProduct)(HANDLE, PVOID, ULONG) = nullptr;
+    BOOLEAN(__stdcall* GetFeature)(HANDLE, PVOID, ULONG) = nullptr;
+    BOOLEAN(__stdcall* GetInput)(HANDLE, PVOID, ULONG) = nullptr;
+    NTSTATUS(__stdcall* GetCaps)(PHIDP_PREPARSED_DATA, PHIDP_CAPS) = nullptr;
+    NTSTATUS(__stdcall* GetValueCaps)(HIDP_REPORT_TYPE, PHIDP_VALUE_CAPS, PUSHORT, PHIDP_PREPARSED_DATA) = nullptr;
+    NTSTATUS(__stdcall* GetUsageValue)(HIDP_REPORT_TYPE, USAGE, USHORT, USAGE, PULONG, PHIDP_PREPARSED_DATA, PCHAR, ULONG) = nullptr;
+    bool ok = false;
+};
+static const BatHidApi& BatHid() {
+    static BatHidApi a = [] {
+        BatHidApi r; HMODULE m = LoadLibraryW(L"hid.dll"); if (!m) return r;
+        auto g = [&](auto& f, const char* n) { f = (std::remove_reference_t<decltype(f)>)(void*)GetProcAddress(m, n); return f != nullptr; };
+        r.ok = g(r.GetHidGuid, "HidD_GetHidGuid") && g(r.GetAttributes, "HidD_GetAttributes") && g(r.GetPreparsed, "HidD_GetPreparsedData") &&
+               g(r.FreePreparsed, "HidD_FreePreparsedData") && g(r.GetProduct, "HidD_GetProductString") && g(r.GetFeature, "HidD_GetFeature") &&
+               g(r.GetInput, "HidD_GetInputReport") && g(r.GetCaps, "HidP_GetCaps") && g(r.GetValueCaps, "HidP_GetValueCaps") &&
+               g(r.GetUsageValue, "HidP_GetUsageValue");
+        return r;
+    }();
+    return a;
+}
+
+// Espera uma resposta HID++ que bata com (aparelho, recurso, função); 0 = sem resposta.
+static int BatHppReq(HANDLE h, BYTE dev, BYTE feat, BYTE fn, const BYTE* par, int npar, BYTE* resp) {
+    BYTE out[20] = {0x11, dev, feat, (BYTE)((fn << 4) | 0x0A)};
+    for (int i = 0; i < npar && i < 16; ++i) out[4 + i] = par[i];
+    OVERLAPPED o = {}; o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!o.hEvent) return 0;
+    DWORD n = 0; int ret = 0;
+    BOOL w = WriteFile(h, out, sizeof(out), nullptr, &o);
+    if (!w && GetLastError() == ERROR_IO_PENDING) w = WaitForSingleObject(o.hEvent, 300) == WAIT_OBJECT_0 && GetOverlappedResult(h, &o, &n, FALSE);
+    if (!w) { CancelIo(h); CloseHandle(o.hEvent); return 0; }
+    ULONGLONG end = GetTickCount64() + 400;
+    while (GetTickCount64() < end) {
+        BYTE in[64] = {}; ResetEvent(o.hEvent);
+        BOOL r = ReadFile(h, in, sizeof(in), nullptr, &o);
+        if (!r && GetLastError() != ERROR_IO_PENDING) break;
+        DWORD left = (DWORD)(end - GetTickCount64());
+        if (WaitForSingleObject(o.hEvent, left) != WAIT_OBJECT_0) { CancelIo(h); GetOverlappedResult(h, &o, &n, TRUE); break; }
+        if (!GetOverlappedResult(h, &o, &n, FALSE) || n < 7 || in[1] != dev) continue;
+        if (in[0] == 0x11 && in[2] == feat && in[3] == out[3]) { memcpy(resp, in + 4, 16); ret = 1; break; }
+        if ((in[2] == 0xFF || in[2] == 0x8F) && in[3] == feat) break; // erro: recurso/aparelho indisponível
+    }
+    CloseHandle(o.hEvent);
+    return ret;
+}
+static int BatHppFeature(HANDLE h, BYTE dev, WORD id) {
+    BYTE p[2] = {(BYTE)(id >> 8), (BYTE)id}, r[16];
+    return BatHppReq(h, dev, 0x00, 0, p, 2, r) && r[0] ? r[0] : -1;
+}
+// Tensão de bateria de lítio (mV) -> %, curva aproximada de descarga.
+static int BatMvToPct(int mv) {
+    static const int t[][2] = {{4186, 100}, {4067, 90}, {3989, 80}, {3922, 70}, {3859, 60}, {3811, 50}, {3778, 40}, {3751, 30}, {3717, 20}, {3671, 10}, {3500, 0}};
+    if (mv >= t[0][0]) return 100;
+    for (int i = 1; i < 11; ++i) if (mv >= t[i][0]) return t[i][1] + (t[i - 1][1] - t[i][1]) * (mv - t[i][0]) / (t[i - 1][0] - t[i][0]);
+    return 0;
+}
+static int BatHppLevel(HANDLE h, BYTE dev) {
+    BYTE r[16]; int f;
+    if ((f = BatHppFeature(h, dev, 0x1004)) > 0 && BatHppReq(h, dev, (BYTE)f, 1, nullptr, 0, r) && r[0] <= 100) return r[0];
+    if ((f = BatHppFeature(h, dev, 0x1000)) > 0 && BatHppReq(h, dev, (BYTE)f, 0, nullptr, 0, r) && r[0] >= 1 && r[0] <= 100) return r[0];
+    if ((f = BatHppFeature(h, dev, 0x1001)) > 0 && BatHppReq(h, dev, (BYTE)f, 0, nullptr, 0, r)) { int mv = r[0] << 8 | r[1]; if (mv > 2500 && mv < 5000) return BatMvToPct(mv); }
+    if ((f = BatHppFeature(h, dev, 0x1F20)) > 0 && BatHppReq(h, dev, (BYTE)f, 0, nullptr, 0, r)) { int mv = r[0] << 8 | r[1]; if (mv > 2500 && mv < 5000) return BatMvToPct(mv); }
+    return -1;
+}
+static std::wstring BatHppName(HANDLE h, BYTE dev) {
+    BYTE r[16]; int f = BatHppFeature(h, dev, 0x0005);
+    if (f <= 0 || !BatHppReq(h, dev, (BYTE)f, 0, nullptr, 0, r)) return L"";
+    int len = min((int)r[0], 64); std::string s;
+    while ((int)s.size() < len) { BYTE p = (BYTE)s.size(); if (!BatHppReq(h, dev, (BYTE)f, 1, &p, 1, r)) break; for (int i = 0; i < 16 && (int)s.size() < len; ++i) s += (char)r[i]; }
+    while (!s.empty() && (s.back() == 0 || s.back() == ' ')) s.pop_back();
+    return std::wstring(s.begin(), s.end()); // nomes HID++ são ASCII
+}
+
+// Itens padrão de bateria (Battery Strength / Battery System) num relatório de entrada ou de recurso.
+static int BatHidStdLevel(const BatHidApi& a, HANDLE h, PHIDP_PREPARSED_DATA pp, const HIDP_CAPS& caps) {
+    const HIDP_REPORT_TYPE types[2] = {HidP_Feature, HidP_Input};
+    for (HIDP_REPORT_TYPE ty : types) {
+        USHORT n = ty == HidP_Feature ? caps.NumberFeatureValueCaps : caps.NumberInputValueCaps;
+        ULONG len = ty == HidP_Feature ? caps.FeatureReportByteLength : caps.InputReportByteLength;
+        if (!n || !len || n > 256) continue;
+        std::vector<HIDP_VALUE_CAPS> vc(n);
+        if (a.GetValueCaps(ty, vc.data(), &n, pp) != HIDP_STATUS_SUCCESS) continue;
+        for (USHORT i = 0; i < n; ++i) {
+            const HIDP_VALUE_CAPS& v = vc[i];
+            USAGE u = v.IsRange ? v.Range.UsageMin : v.NotRange.Usage;
+            bool strength = v.UsagePage == 0x06 && u == 0x20, sys = v.UsagePage == 0x85 && (u == 0x64 || u == 0x65);
+            if (!strength && !sys) continue;
+            std::vector<BYTE> buf(len); buf[0] = v.ReportID;
+            if (!(ty == HidP_Feature ? a.GetFeature(h, buf.data(), len) : a.GetInput(h, buf.data(), len))) continue;
+            ULONG val = 0;
+            if (a.GetUsageValue(ty, v.UsagePage, v.LinkCollection, u, &val, pp, (PCHAR)buf.data(), len) != HIDP_STATUS_SUCCESS) continue;
+            LONG lo = v.LogicalMin, hi = v.LogicalMax;
+            if (hi <= lo) { lo = 0; hi = 100; }
+            if ((LONG)val < lo || (LONG)val > hi) continue;
+            return (int)(((LONG)val - lo) * 100 / (hi - lo));
+        }
+    }
+    return -1;
+}
+
+static void BatAdd(std::vector<BatDev>& out, const std::wstring& n, int pct) {
+    if (n.empty() || pct < 0 || pct > 100) return;
+    for (auto& o : out) if (!_wcsicmp(o.name.c_str(), n.c_str())) { o.pct = max(o.pct, pct); return; }
+    out.push_back({n, pct});
+}
+
+static void BatScanHid(std::vector<BatDev>& out) {
+    const BatHidApi& a = BatHid(); if (!a.ok) return;
+    GUID g; a.GetHidGuid(&g);
+    HDEVINFO di = SetupDiGetClassDevsW(&g, nullptr, nullptr, DIGCF_DEVICEINTERFACE | DIGCF_PRESENT);
+    if (di == INVALID_HANDLE_VALUE) return;
+    std::vector<std::wstring> hppDone; // um receptor Logitech tem várias coleções: consulta uma vez por caminho de aparelho
+    SP_DEVICE_INTERFACE_DATA id = {sizeof(id)};
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(di, nullptr, &g, i, &id); ++i) {
+        DWORD need = 0; SetupDiGetDeviceInterfaceDetailW(di, &id, nullptr, 0, &need, nullptr);
+        if (!need || need > 4096) continue;
+        std::vector<BYTE> mem(need); auto* det = (SP_DEVICE_INTERFACE_DETAIL_DATA_W*)mem.data(); det->cbSize = sizeof(*det);
+        if (!SetupDiGetDeviceInterfaceDetailW(di, &id, det, need, nullptr, nullptr)) continue;
+        HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        if (h == INVALID_HANDLE_VALUE) continue; // teclado/mouse do sistema: o Windows não deixa abrir, e não precisa
+        HIDD_ATTRIBUTES at = {sizeof(at)}; PHIDP_PREPARSED_DATA pp = nullptr; HIDP_CAPS caps = {};
+        if (a.GetAttributes(h, &at) && a.GetPreparsed(h, &pp)) {
+            if (a.GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS) {
+                wchar_t prod[128] = {}; a.GetProduct(h, prod, sizeof(prod) - sizeof(wchar_t));
+                if (at.VendorID == 0x046D && caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength == 20) {
+                    std::wstring key = det->DevicePath; size_t c = key.find(L"&col"); if (c != std::wstring::npos) key = key.substr(0, c);
+                    bool seen = false; for (auto& k : hppDone) if (!_wcsicmp(k.c_str(), key.c_str())) seen = true;
+                    if (!seen) {
+                        hppDone.push_back(key);
+                        int lv = BatHppLevel(h, 0xFF); // aparelho ligado direto (fone, mouse com cabo/receptor próprio)
+                        if (lv >= 0) { std::wstring n = BatHppName(h, 0xFF); BatAdd(out, n.empty() ? prod : n, lv); }
+                        else for (BYTE d = 1; d <= 6; ++d) { // receptor Unifying/Lightspeed: até 6 aparelhos
+                            int l = BatHppLevel(h, d); if (l < 0) continue;
+                            std::wstring n = BatHppName(h, d); BatAdd(out, n.empty() ? prod : n, l);
+                        }
+                    }
+                } else if (caps.UsagePage != 0x84 && caps.UsagePage != 0x85) { // nobreak já aparece no Windows
+                    BatAdd(out, prod, BatHidStdLevel(a, h, pp, caps));
+                }
+            }
+            a.FreePreparsed(pp);
+        }
+        CloseHandle(h);
+    }
+    SetupDiDestroyDeviceInfoList(di);
+}
+
 static void BatScan() {
     std::vector<BatDev> out;
     HDEVINFO di = SetupDiGetClassDevsW(nullptr, nullptr, nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
@@ -282,12 +442,11 @@ static void BatScan() {
             std::wstring n = BatStrProp(di, &dd, kVzFriendly);
             if (n.empty()) n = BatStrProp(di, &dd, kVzName);
             if (n.empty()) continue;
-            bool dup = false; // um fone aparece em vários nós (mãos-livres, áudio...): fica um por nome
-            for (auto& o : out) if (!_wcsicmp(o.name.c_str(), n.c_str())) { o.pct = max(o.pct, (int)lvl); dup = true; }
-            if (!dup) out.push_back({n, lvl});
+            BatAdd(out, n, lvl); // um fone aparece em vários nós (mãos-livres, áudio...): fica um por nome
         }
         SetupDiDestroyDeviceInfoList(di);
     }
+    BatScanHid(out);
     std::sort(out.begin(), out.end(), [](const BatDev& a, const BatDev& b) { return a.pct < b.pct; }); // mais fraco primeiro
     std::lock_guard<std::mutex> lk(g_batMx);
     g_bat.swap(out);

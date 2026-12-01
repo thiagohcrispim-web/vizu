@@ -515,7 +515,7 @@ static void WidgetRenderInfo(int k) {
     wd.rItems.clear();
     wchar_t b[160];
     if (bat.empty()) {
-        ClText(p, g_batBusy ? T(L"Procurando aparelhos…", L"Looking for devices…", L"Buscando dispositivos…") : T(L"Nenhum aparelho Bluetooth com bateria", L"No Bluetooth device with a battery", L"Ningún dispositivo Bluetooth con batería"),
+        ClText(p, g_batBusy ? T(L"Procurando aparelhos…", L"Looking for devices…", L"Buscando dispositivos…") : T(L"Nenhum aparelho com bateria", L"No device with a battery", L"Ningún dispositivo con batería"),
                D2D1::RectF(x, y, xr, y + 34 * s), 12.5f, th.text2);
         y += 34 * s;
     }

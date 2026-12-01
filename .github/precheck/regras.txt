@@ -299,3 +299,9 @@ arquivos: Widgets.inc.h
 exigido: SetWinEventHook\(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WidgetZEvent
 motivo: widgets anexados (música, bateria, desempenho) precisam voltar para cima da barra na hora em que o Windows a traz para a frente (print, Win+D, Alt+Tab), como o relógio
 origem: v19.8.6
+
+id: bateria-so-leitura
+arquivos: AiBattery.inc.h
+proibido: HidD_SetFeature|HidD_SetOutputReport|HidD_SetConfiguration
+motivo: o widget de bateria só pode LER os aparelhos. Os pedidos HID++ usam só funções de consulta (getFeature, bateria, nome); nunca grave relatórios de recurso ou de saída, que mudam a configuração do mouse/fone
+origem: v19.8.8 (bateria de receptores 2,4 GHz)
