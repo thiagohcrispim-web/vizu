@@ -269,3 +269,15 @@ arquivos: Media.inc.h
 exigido: \{33EE3134-1DD6-4E3A-8067-D1C162E8642B\}
 motivo: IRandomAccessStreamReference (windows.storage.streams.idl): OpenReadAsync é o único método. Confira o IID no SDK antes de mudar
 origem: v19.8.x (widget de música, fase 2)
+
+id: musica-para-o-motor
+arquivos: Widgets.inc.h
+exigido: if \(k == kWMusic\) g_music\.Stop\(\)
+motivo: ao desligar o widget de música, a thread do motor (media::Engine) precisa parar; senão continua consultando os players a cada 1 s com o widget fechado
+origem: v19.8.x (widget de música, fase 3)
+
+id: musica-nos-presets
+arquivos: Vizu.cpp
+exigido: \{kWDisk, kWPerf, kWAi, kWBat, kWMusic\}
+motivo: os presets das Configurações desligam todos os widgets; sem kWMusic o widget de música ficava ligado sozinho
+origem: v19.8.x (widget de música, fase 3)

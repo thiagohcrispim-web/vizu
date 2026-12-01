@@ -1,5 +1,5 @@
 // Widgets.inc.h - widgets flutuantes: espaço em disco, desempenho ("o PC está lento? por quê?"),
-// uso de IA (Claude e ChatGPT) e bateria dos aparelhos Bluetooth.
+// uso de IA (Claude e ChatGPT), bateria dos aparelhos Bluetooth e música (MusicUi.inc.h).
 // Protótipo: docs/design/prototipo/Limpeza-B9 (disco) e Limpeza-B11 (desempenho).
 // Janelas em camadas como o relógio: arrastam para qualquer lugar, abrem ao passar o mouse, nunca roubam o foco.
 // Incluído no Vizu.cpp depois do CleanUi.inc.h.
@@ -8,14 +8,14 @@
 #include <psapi.h>
 #include <map>
 
-enum { kWDisk, kWPerf, kWAi, kWBat, kWCount };
+enum { kWDisk, kWPerf, kWAi, kWBat, kWMusic, kWCount };
 
 // Prefixo das chaves no registro de cada widget (liga/desliga, posição X/Y).
-static const wchar_t* WKey(int k) { return k == kWDisk ? L"DiskWidget" : k == kWPerf ? L"PerfWidget" : k == kWAi ? L"AiWidget" : L"BatWidget"; }
+static const wchar_t* WKey(int k) { return k == kWDisk ? L"DiskWidget" : k == kWPerf ? L"PerfWidget" : k == kWAi ? L"AiWidget" : k == kWMusic ? L"MusicWidget" : L"BatWidget"; }
 static std::wstring WKeyXY(int k, bool y) { return std::wstring(WKey(k)) + (y ? L"Y" : L"X"); }
-static const wchar_t* WDockKey(int k) { return k == kWBat ? L"BatDocked" : L"PerfDocked"; }
-static const wchar_t* WDockXKey(int k) { return k == kWBat ? L"BatDockX" : L"PerfDockX"; }
-static bool WCanDock(int k) { return k == kWPerf || k == kWBat; }
+static const wchar_t* WDockKey(int k) { return k == kWBat ? L"BatDocked" : k == kWMusic ? L"MusicDocked" : L"PerfDocked"; }
+static const wchar_t* WDockXKey(int k) { return k == kWBat ? L"BatDockX" : k == kWMusic ? L"MusicDockX" : L"PerfDockX"; }
+static bool WCanDock(int k) { return k == kWPerf || k == kWBat || k == kWMusic; }
 
 static void WidgetSetTimer(HWND h, int k, bool visible);
 struct ProcUse { std::wstring exe; double cpu = 0; ULONGLONG mem = 0, io = 0; bool window = false; };
@@ -216,6 +216,7 @@ static void WidgetPresent(Widget& wd, HBITMAP bmp, LONG px, LONG py, UINT Wt, UI
 
 static void WidgetEnable(int k, bool on);
 #include "AiNotch.inc.h"
+#include "MusicUi.inc.h"
 
 // Desempenho anexado à barra de tarefas: cabe na altura dela e segue a cor dela, como o relógio anexado.
 static void WidgetRenderDocked(Widget& wd, const RECT& tb) {
@@ -257,6 +258,7 @@ static void WidgetRender(int k) {
     if (!wd.wnd) return;
     if (k == kWAi) { NotchRender(); return; }
     if (k == kWBat) { WidgetRenderInfo(k); return; }
+    if (k == kWMusic) { MusicRender(wd); return; }
     RECT tb{};
     bool docked = k == kWPerf && wd.docked && TaskbarRect(&tb);
     if (docked && !wd.open) { WidgetRenderDocked(wd, tb); return; }
@@ -572,8 +574,10 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     int k = WidgetKind(h);
     if (k < 0) return DefWindowProcW(h, msg, wp, lp);
     Widget& wd = g_wd[k];
+    if (k == kWMusic && MusicMouse(h, wd, msg, lp)) return msg == WM_SETCURSOR ? TRUE : 0;
     switch (msg) {
     case WM_TIMER:
+        if (wp == 2) { KillTimer(h, 2); WidgetRender(k); return 0; } // música: logo depois de um comando
         if (wp == 1) { // 1 s
             if (k == kWPerf) PerfSample();
             static int batTick = 0;
@@ -581,7 +585,7 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (wd.docked && !wd.open) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             if (wd.open && wd.leaveAt && GetTickCount64() > wd.leaveAt) { wd.open = false; wd.leaveAt = 0; wd.hot = 0; wd.mode = 0; }
             static int tick = 0;
-            if (k == kWPerf || wd.open || ++tick % 30 == 0) WidgetRender(k); // disco: muda devagar
+            if (k == kWPerf || k == kWMusic || wd.open || ++tick % 30 == 0) WidgetRender(k); // disco: muda devagar
             // Re-arm timer with visibility awareness
             bool visible = IsWindowVisible(h) && !IsIconic(h);
             // Check if fullscreen app is running (pause condition)
@@ -675,7 +679,7 @@ static void WidgetSetTimer(HWND h, int k, bool visible) {
     if (!h) return;
     if (visible) {
         // Perf: 1s for real-time; Bat/Disk: 60s is enough
-        UINT interval = (k == kWPerf) ? 1000 : 60000;
+        UINT interval = (k == kWPerf || k == kWMusic) ? 1000 : 60000; // música: posição a cada 1 s
         SetTimer(h, 1, interval, nullptr);
     } else {
         KillTimer(h, 1);
@@ -685,7 +689,7 @@ static void WidgetSetTimer(HWND h, int k, bool visible) {
 static void WidgetEnable(int k, bool on) {
     if (k == kWAi) { NotchEnable(on && !g_lite); return; }
     Widget& wd = g_wd[k];
-    if (!on || g_lite) { if (wd.wnd) { KillTimer(wd.wnd, 1); DestroyWindow(wd.wnd); wd.wnd = nullptr; } return; }
+    if (!on || g_lite) { if (wd.wnd) { KillTimer(wd.wnd, 1); DestroyWindow(wd.wnd); wd.wnd = nullptr; } if (k == kWMusic) g_music.Stop(); return; }
     if (wd.wnd) { WidgetRender(k); return; }
     static bool reg = false;
     if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = WidgetProc; wc.hInstance = g_inst; wc.lpszClassName = L"VizuWidget"; RegisterClassW(&wc); reg = true; }
@@ -706,10 +710,11 @@ static void WidgetEnable(int k, bool on) {
     if (WCanDock(k) && ReadDword(WDockKey(k), 0) && TaskbarRect(&tb)) {
         wd.docked = true;
         DWORD dx = ReadDword(WDockXKey(k), 0x80000000);
-        wd.ax = dx == 0x80000000 ? tb.right - (LONG)((k == kWBat ? 560 : 360) * GetDpiForSystem() / 96) : (LONG)dx; // perto da bandeja, sem cobrir o relógio do Windows
+        wd.ax = dx == 0x80000000 ? tb.right - (LONG)((k == kWBat ? 560 : k == kWMusic ? 700 : 360) * GetDpiForSystem() / 96) : (LONG)dx; // perto da bandeja, sem cobrir o relógio do Windows
     }
     if (k == kWPerf) PerfSample();
     if (k == kWBat) BatRefresh(wd.wnd);
+    if (k == kWMusic) g_music.Start(); // primeira leitura chega em até 1 s
     WidgetRender(k);
     ShowWindow(wd.wnd, SW_SHOWNOACTIVATE);
     WidgetSetTimer(wd.wnd, k, true); // visible = true initially
