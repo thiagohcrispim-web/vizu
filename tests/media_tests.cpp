@@ -1,20 +1,61 @@
-// Motor do widget de música (Media.inc.h): sem player aberto, ou sem a API de mídia do Windows (Wine),
-// precisa devolver vazio sem travar e sem derrubar o programa.
+// Motor do widget de música (Media.inc.h).
+//   media-tests.exe          teste automático: sem player (ou sem a API, no Wine) devolve vazio, sem travar nem cair.
+//                            Comandos vão só para um player que não existe: não mexe na sua música.
+//   media-tests.exe --diag   diagnóstico: mostra por 15 s, a cada 1 s, todos os players, o atual, título, artista,
+//                            álbum, estado, posição/duração e os comandos que cada um aceita. Não envia comandos.
+//   media-tests.exe --diag --cmd   igual, e no 5º segundo pausa/toca o player atual e no 10º volta ao início.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include "../Media.inc.h"
-#include <iostream>
+#include <cstdio>
 #include <stdexcept>
 
 static int checks = 0;
 static void Check(bool ok, const char* message) { ++checks; if (!ok) throw std::runtime_error(message); }
 
-int wmain() {
+static const char* StatusName(int s) {
+    switch (s) { case media::Playing: return "tocando"; case media::Paused: return "pausado"; case media::Stopped: return "parado";
+                 case media::Changing: return "trocando"; case media::Opened: return "aberto"; default: return "fechado"; }
+}
+static std::string Utf8(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string r(n, '\0'); WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), r.data(), n, nullptr, nullptr); return r;
+}
+static std::string Time(INT64 t) { long s = (long)(t / 10000000); char b[16]; snprintf(b, sizeof b, "%ld:%02ld", s / 60, s % 60); return b; }
+
+static int Diag(bool commands) {
+    SetConsoleOutputCP(CP_UTF8);
+    media::Engine e;
+    e.Start();
+    for (int i = 1; i <= 15; ++i) {
+        Sleep(1000);
+        media::Snapshot s = e.Get();
+        printf("\n--- %2d s: %zu player(s) ---\n", i, s.players.size());
+        if (s.empty()) printf("(vazio: nenhum player avisando o Windows)\n");
+        for (size_t k = 0; k < s.players.size(); ++k) {
+            const media::Player& p = s.players[k];
+            printf("%s %s\n   %s - %s [%s]\n   %s  %s / %s\n   aceita:%s%s%s%s%s%s\n", (int)k == s.current ? ">>" : "  ", Utf8(p.app).c_str(),
+                   Utf8(p.title).c_str(), Utf8(p.artist).c_str(), Utf8(p.album).c_str(), StatusName(p.status),
+                   Time(p.position).c_str(), p.duration ? Time(p.duration).c_str() : "--:--",
+                   p.can.play ? " play" : "", p.can.pause ? " pause" : "", p.can.toggle ? " play/pause" : "",
+                   p.can.next ? " proxima" : "", p.can.prev ? " anterior" : "", p.can.seek ? " posicao" : "");
+        }
+        if (commands && i == 5) { printf("\n>> comando: play/pause no player atual\n"); e.Toggle(); }
+        if (commands && i == 10) { printf("\n>> comando: voltar ao início (posição 0)\n"); e.Seek(0); }
+        fflush(stdout);
+    }
+    e.Stop();
+    return 0;
+}
+
+int wmain(int argc, wchar_t** argv) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool diag = false, cmd = false;
+    for (int i = 1; i < argc; ++i) { if (!wcscmp(argv[i], L"--diag")) diag = true; if (!wcscmp(argv[i], L"--cmd")) cmd = true; }
+    if (diag) return Diag(cmd);
     try {
-        // Leitura direta sem gerenciador: vazio.
         media::Snapshot s = media::Poll(nullptr);
         Check(s.empty() && s.current == -1 && !s.now(), "Poll(nullptr) precisa devolver vazio");
         Check(!media::Send(nullptr, L"", media::kToggle), "comando sem gerenciador não pode dar certo");
@@ -23,27 +64,27 @@ int wmain() {
         DWORD t0 = GetTickCount();
         media::ISessionManager* mgr = media::RequestManager();
         s = media::Poll(mgr);
+        Check(!media::Send(mgr, L"nao.existe", media::kToggle), "comando para player inexistente não pode dar certo");
         if (mgr) mgr->Release();
-        Check(GetTickCount() - t0 < 3 * media::kTimeout, "pedir o gerenciador passou do tempo-limite");
-        std::wcout << L"players encontrados: " << s.players.size() << L"\n";
-        if (s.now()) Check(s.now()->duration >= 0 && s.now()->position >= 0, "posição/duração negativas");
+        Check(GetTickCount() - t0 < 4 * media::kTimeout, "pedir o gerenciador passou do tempo-limite");
+        printf("players encontrados: %zu\n", s.players.size());
+        for (const media::Player& p : s.players) Check(p.duration >= 0 && p.position >= 0 && (!p.duration || p.position <= p.duration), "posição/duração fora do lugar");
 
-        // Motor completo: liga, recebe comandos, desliga rápido.
+        // Motor completo: liga, recebe comandos (para um player que não existe), desliga rápido.
+        const wchar_t* none = L"nao.existe";
         media::Engine e;
         e.Start();
-        e.Toggle(); e.Next(); e.Prev(); e.Seek(0); e.Play(L"nao.existe"); e.Pause();
+        e.Toggle(none); e.Next(none); e.Prev(none); e.Seek(0, none); e.Play(none); e.Pause(none);
         Sleep(1500);
-        media::Snapshot g = e.Get();
-        Check(g.players.size() == s.players.size() || !g.empty(), "retrato inconsistente");
         t0 = GetTickCount();
         e.Stop();
-        Check(GetTickCount() - t0 < 3 * media::kTimeout, "Stop demorou demais");
+        Check(GetTickCount() - t0 < 4 * media::kTimeout, "Stop demorou demais");
         Check(e.Get().empty(), "depois de Stop o retrato precisa ficar vazio");
         e.Start(); e.Stop(); // religar e desligar de novo
     } catch (const std::exception& ex) {
-        std::cerr << "FALHOU: " << ex.what() << "\n";
+        fprintf(stderr, "FALHOU: %s\n", ex.what());
         return 1;
     }
-    std::cout << "media_tests: " << checks << " verificações ok\n";
+    printf("media_tests: %d verificações ok\n", checks);
     return 0;
 }

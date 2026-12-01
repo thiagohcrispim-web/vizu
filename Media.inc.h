@@ -265,7 +265,12 @@ inline bool Send(ISessionManager* mgr, const std::wstring& app, Cmd cmd, INT64 p
     case kPause:  hr = target->TryPauseAsync(&op); break;
     case kNext:   hr = target->TrySkipNextAsync(&op); break;
     case kPrev:   hr = target->TrySkipPreviousAsync(&op); break;
-    case kSeek:   hr = target->TryChangePlaybackPositionAsync(position, &op); break;
+    case kSeek: { // o player conta a posição a partir de StartTime; Player::position conta do início da faixa
+        ITimelineProperties* tl = nullptr; INT64 start = 0;
+        if (SUCCEEDED(target->GetTimelineProperties(&tl)) && tl) { tl->get_StartTime(&start); tl->Release(); }
+        hr = target->TryChangePlaybackPositionAsync(start + (position < 0 ? 0 : position), &op);
+        break;
+    }
     }
     boolean ok = 0;
     if (SUCCEEDED(hr) && op && SUCCEEDED(pdfrt::Wait(op, kTimeout))) op->GetResults(&ok);
@@ -324,6 +329,7 @@ public:
         { std::lock_guard<std::mutex> l(m_); stop_ = true; }
         cv_.notify_all();
         if (th_.joinable()) th_.join();
+        std::lock_guard<std::mutex> l(m_);
         snap_ = Snapshot();
         q_.clear();
     }
