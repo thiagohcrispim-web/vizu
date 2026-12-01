@@ -452,6 +452,77 @@ static void BatScan() {
     g_bat.swap(out);
 }
 
+// ---------- Diagnóstico de periféricos (Inspeção do Vizu) ----------
+// Só leitura: lista as coleções HID presentes para ampliar os aparelhos reconhecidos em versões futuras.
+// Não inclui número de série nem o caminho completo do aparelho.
+static std::wstring BatHex(unsigned v, int w) { wchar_t b[16]; swprintf(b, 16, L"%0*X", w, v); return b; }
+static std::wstring BatDiagMarkdown() {
+    std::wstring md = L"| VID:PID | Interface | Nome | Fabricante | Página:uso | Relatórios (in/out/feat) | Abre | Bateria |\n|---|---|---|---|---|---|---|---|\n";
+    { std::lock_guard<std::mutex> lk(g_batMx); for (auto& d : g_bat) md += L"| - | lista atual do widget | " + d.name + L" | | | | | " + std::to_wstring(d.pct) + L"% |\n"; }
+    const BatHidApi& a = BatHid(); if (!a.ok) return md + L"\nhid.dll indisponível.\n";
+    GUID g; a.GetHidGuid(&g);
+    HDEVINFO di = SetupDiGetClassDevsW(&g, nullptr, nullptr, DIGCF_DEVICEINTERFACE | DIGCF_PRESENT);
+    if (di == INVALID_HANDLE_VALUE) return md;
+    std::wstring hpp;
+    SP_DEVICE_INTERFACE_DATA id = {sizeof(id), {}, 0, 0};
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(di, nullptr, &g, i, &id) && i < 200; ++i) {
+        DWORD need = 0; SetupDiGetDeviceInterfaceDetailW(di, &id, nullptr, 0, &need, nullptr);
+        if (!need || need > 4096) continue;
+        std::vector<BYTE> mem(need); auto* det = (SP_DEVICE_INTERFACE_DETAIL_DATA_W*)mem.data(); det->cbSize = sizeof(*det);
+        if (!SetupDiGetDeviceInterfaceDetailW(di, &id, det, need, nullptr, nullptr)) continue;
+        std::wstring path = det->DevicePath, low = path; for (auto& c : low) c = towlower(c);
+        std::wstring itf; // só &mi_xx e &col_xx do caminho
+        for (const wchar_t* k : {L"&mi_", L"&col"}) { size_t q = low.find(k); if (q != std::wstring::npos) itf += low.substr(q + 1, (k[1] == L'm' ? 5 : 5)) + L" "; }
+        const wchar_t* access = L"leitura";
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { access = L"só atributos"; h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); }
+        if (h == INVALID_HANDLE_VALUE) { md += L"| ? | " + itf + L" | | | | | não | |\n"; continue; }
+        HIDD_ATTRIBUTES at = {sizeof(at), 0, 0, 0}; PHIDP_PREPARSED_DATA pp = nullptr; HIDP_CAPS caps = {};
+        wchar_t prod[128] = {}, man[128] = {};
+        a.GetAttributes(h, &at); a.GetProduct(h, prod, sizeof(prod) - sizeof(wchar_t));
+        if (auto gm = (BOOLEAN(__stdcall*)(HANDLE, PVOID, ULONG))(void*)GetProcAddress(GetModuleHandleW(L"hid.dll"), "HidD_GetManufacturerString")) gm(h, man, sizeof(man) - sizeof(wchar_t));
+        std::wstring bat, pages;
+        if (a.GetPreparsed(h, &pp)) {
+            if (a.GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS) {
+                pages = BatHex(caps.UsagePage, 4) + L":" + BatHex(caps.Usage, 4);
+                const HIDP_REPORT_TYPE types[3] = {HidP_Input, HidP_Output, HidP_Feature};
+                for (HIDP_REPORT_TYPE ty : types) { // itens de valor fora das páginas comuns de mouse/teclado
+                    USHORT n = ty == HidP_Input ? caps.NumberInputValueCaps : ty == HidP_Output ? caps.NumberOutputValueCaps : caps.NumberFeatureValueCaps;
+                    if (!n || n > 256) continue;
+                    std::vector<HIDP_VALUE_CAPS> vc(n);
+                    if (a.GetValueCaps(ty, vc.data(), &n, pp) != HIDP_STATUS_SUCCESS) continue;
+                    for (USHORT k = 0; k < n && k < 24; ++k) {
+                        USAGE u = vc[k].IsRange ? vc[k].Range.UsageMin : vc[k].NotRange.Usage;
+                        if (vc[k].UsagePage == 0x06 || vc[k].UsagePage == 0x85 || vc[k].UsagePage == 0x84 || vc[k].UsagePage >= 0xFF00)
+                            pages += L" " + std::wstring(ty == HidP_Input ? L"in" : ty == HidP_Output ? L"out" : L"feat") + L"#" + BatHex(vc[k].ReportID, 2) + L"=" + BatHex(vc[k].UsagePage, 4) + L":" + BatHex(u, 2);
+                    }
+                }
+                if (access[0] == L'l' && caps.UsagePage != 0x84 && caps.UsagePage != 0x85) { int lv = BatHidStdLevel(a, h, pp, caps); if (lv >= 0) bat = std::to_wstring(lv) + L"% (HID padrão)"; }
+                if (access[0] == L'l' && at.VendorID == 0x046D && caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength == 20) {
+                    BYTE devs[7] = {0xFF, 1, 2, 3, 4, 5, 6};
+                    for (BYTE d : devs) {
+                        BYTE r[16];
+                        if (!BatHppReq(h, d, 0x00, 1, nullptr, 0, r)) continue; // getProtocolVersion
+                        hpp += L"- " + BatHex(at.ProductID, 4) + L" aparelho " + BatHex(d, 2) + L": HID++ " + std::to_wstring(r[0]) + L"." + std::to_wstring(r[1]);
+                        const WORD feats[5] = {0x0005, 0x1000, 0x1001, 0x1004, 0x1F20};
+                        for (WORD f : feats) { int x = BatHppFeature(h, d, f); hpp += L", " + BatHex(f, 4) + L"=" + (x > 0 ? L"#" + std::to_wstring(x) : L"não"); }
+                        int lv = BatHppLevel(h, d); std::wstring nm = BatHppName(h, d);
+                        hpp += L", nome \"" + nm + L"\", bateria " + (lv >= 0 ? std::to_wstring(lv) + L"%" : L"sem leitura") + L"\n";
+                    }
+                }
+            }
+            a.FreePreparsed(pp);
+        }
+        CloseHandle(h);
+        md += L"| " + BatHex(at.VendorID, 4) + L":" + BatHex(at.ProductID, 4) + L" | " + itf + L" | " + prod + L" | " + man + L" | " + pages + L" | " +
+              std::to_wstring(caps.InputReportByteLength) + L"/" + std::to_wstring(caps.OutputReportByteLength) + L"/" + std::to_wstring(caps.FeatureReportByteLength) +
+              L" | " + access + L" | " + bat + L" |\n";
+    }
+    SetupDiDestroyDeviceInfoList(di);
+    md += L"\nLogitech HID++ (só consultas de leitura):\n\n" + (hpp.empty() ? std::wstring(L"nenhuma resposta HID++\n") : hpp);
+    return md;
+}
+
 static void BatRefresh(HWND notify) {
     if (g_batBusy) return;
     g_batBusy = true;

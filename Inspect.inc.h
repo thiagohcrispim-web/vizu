@@ -464,6 +464,8 @@ static void InspThumbsAndReport() {
         md += L"\nLeitura: Vizu bom e Explorer em branco = miniatura antiga no cache do Windows (rodar a Limpeza com \"Miniaturas do Windows\") ou outro gerador de miniaturas; "
               L"Vizu em branco também = o próprio arquivo não traz imagem utilizável ou falta suporte no leitor.\n";
     }
+    std::wstring periph = BatDiagMarkdown();
+    md += L"\n## Periféricos (bateria)\n\nAparelhos HID presentes, para ampliar a leitura de bateria do widget. Página FF00 ou maior = protocolo próprio da marca.\n\n" + periph;
     md += L"\n## Registro do teclado (últimas linhas de %TEMP%\\Vizu-teclado.log)\n\n```\n" + g_insp.keylogDuring + L"\n```\n";
     std::wstring errLog = ReadTail(diag::Dir() + L"\\erros.log", 30);
     md += L"\n## Registro de erros (últimas linhas de %LOCALAPPDATA%\\DesignThumbs\\erros.log)\n\n```\n" + errLog + L"\n```\n";
@@ -483,7 +485,7 @@ static void InspThumbsAndReport() {
               ", \"vizu_hresult\": \"" + hr + "\", \"vizu_white_percent\": " + std::to_string(t.vizuWhite) + ", \"vizu_ms\": " + std::to_string(t.ms) +
               ", \"explorer_white_percent\": " + std::to_string(t.shellWhite) + ", \"note\": " + JsonStr(t.psd) + "}";
     }
-    js += "\n  ],\n  \"key_log\": " + JsonStr(g_insp.keylogDuring) + ",\n  \"error_log\": " + JsonStr(ReadTail(diag::Dir() + L"\\erros.log", 30)) + "\n}\n";
+    js += "\n  ],\n  \"peripherals\": " + JsonStr(periph) + ",\n  \"key_log\": " + JsonStr(g_insp.keylogDuring) + ",\n  \"error_log\": " + JsonStr(ReadTail(diag::Dir() + L"\\erros.log", 30)) + "\n}\n";
     std::string out = "\xEF\xBB\xBF" + Utf8(md) + "\n## Dados (JSON)\n\n```json\n" + js + "```\n";
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (f != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(f, out.data(), (DWORD)out.size(), &w, nullptr); CloseHandle(f); }
