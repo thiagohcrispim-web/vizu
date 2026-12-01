@@ -25,6 +25,25 @@ static std::string Utf8(const std::wstring& w) {
 }
 static std::string Time(INT64 t) { long s = (long)(t / 10000000); char b[16]; snprintf(b, sizeof b, "%ld:%02ld", s / 60, s % 60); return b; }
 
+// PNG de teste feito com o próprio WIC: w x h, vermelho opaco.
+static IStream* MakePng(UINT w, UINT h) {
+    IWICImagingFactory* f = nullptr; IWICBitmapEncoder* enc = nullptr; IWICBitmapFrameEncode* fr = nullptr; IStream* st = nullptr;
+    CreateStreamOnHGlobal(nullptr, TRUE, &st);
+    std::vector<BYTE> px((size_t)w * h * 4);
+    for (size_t i = 0; i < px.size(); i += 4) { px[i] = 0; px[i + 1] = 0; px[i + 2] = 255; px[i + 3] = 255; }
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    bool ok = st && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&f)) &&
+        SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) &&
+        SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->SetSize(w, h)) &&
+        SUCCEEDED(fr->SetPixelFormat(&fmt)) && SUCCEEDED(fr->WritePixels(h, w * 4, (UINT)px.size(), px.data())) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+    if (fr) fr->Release();
+    if (enc) enc->Release();
+    if (f) f->Release();
+    if (!ok && st) { st->Release(); st = nullptr; }
+    if (st) { LARGE_INTEGER z = {}; st->Seek(z, STREAM_SEEK_SET, nullptr); }
+    return st;
+}
+
 static int Diag(bool commands) {
     SetConsoleOutputCP(CP_UTF8);
     media::Engine e;
@@ -41,6 +60,7 @@ static int Diag(bool commands) {
                    Time(p.position).c_str(), p.duration ? Time(p.duration).c_str() : "--:--",
                    p.can.play ? " play" : "", p.can.pause ? " pause" : "", p.can.toggle ? " play/pause" : "",
                    p.can.next ? " proxima" : "", p.can.prev ? " anterior" : "", p.can.seek ? " posicao" : "");
+            if (p.cover) printf("   capa: %ux%u\n", p.cover->w, p.cover->h); else printf("   capa: (nenhuma)\n");
         }
         if (commands && i == 5) { printf("\n>> comando: play/pause no player atual\n"); e.Toggle(); }
         if (commands && i == 10) { printf("\n>> comando: voltar ao início (posição 0)\n"); e.Seek(0); }
@@ -69,6 +89,31 @@ int wmain(int argc, wchar_t** argv) {
         Check(GetTickCount() - t0 < 4 * media::kTimeout, "pedir o gerenciador passou do tempo-limite");
         printf("players encontrados: %zu\n", s.players.size());
         for (const media::Player& p : s.players) Check(p.duration >= 0 && p.position >= 0 && (!p.duration || p.position <= p.duration), "posição/duração fora do lugar");
+
+        // Capa (fase 2): PNG grande reduzido para 256 no lado maior, cor preservada; lixo e nulo devolvem nulo.
+        Check(!media::DecodeCover(nullptr) && !media::ReadCover(nullptr), "capa sem fonte precisa ser nula");
+        if (IStream* png = MakePng(600, 300)) {
+            auto c = media::DecodeCover(png);
+            png->Release();
+            Check(c && c->w == 256 && c->h == 128 && c->bgra.size() == 256u * 128 * 4, "capa não foi reduzida para 256x128");
+            Check(c->bgra[2] > 240 && c->bgra[1] < 15 && c->bgra[0] < 15 && c->bgra[3] == 255, "cor da capa mudou");
+        } else Check(false, "não consegui criar o PNG de teste");
+        if (IStream* small = MakePng(40, 80)) {
+            auto c = media::DecodeCover(small);
+            small->Release();
+            Check(c && c->w == 40 && c->h == 80, "capa pequena não pode ser ampliada");
+        }
+        {
+            IStream* junk = nullptr;
+            CreateStreamOnHGlobal(nullptr, TRUE, &junk);
+            const char lixo[] = "isto nao e uma imagem";
+            ULONG w = 0;
+            if (junk) { junk->Write(lixo, sizeof lixo, &w); LARGE_INTEGER z = {}; junk->Seek(z, STREAM_SEEK_SET, nullptr); }
+            Check(!media::DecodeCover(junk), "arquivo corrompido precisa dar capa nula");
+            if (junk) junk->Release();
+        }
+        media::CoverCache cache;
+        Check(media::Poll(nullptr, &cache).empty() && cache.byApp.empty(), "Poll com cache e sem gerenciador precisa ser vazio");
 
         // Motor completo: liga, recebe comandos (para um player que não existe), desliga rápido.
         const wchar_t* none = L"nao.existe";

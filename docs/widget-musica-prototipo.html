@@ -1,0 +1,246 @@
+<title>Widget de música do Vizu</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: área de trabalho falsa com os widgets de vidro por cima; à direita, as variações e notas. Visual único escuro (é a área de trabalho). */
+:root {
+  color-scheme: dark;
+  --desk-a: #1b2a3a; --desk-b: #3a2440; --desk-c: #0f1a24;
+  --glass: rgba(18, 22, 30, 0.55); --glass-line: rgba(255,255,255,0.14);
+  --fg: #f2f4f8; --fg-2: rgba(242,244,248,0.66); --fg-3: rgba(242,244,248,0.4);
+  --accent: #7fd1c7; --page: #0c1118; --panel: #141b25;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+body { background: var(--page); color: var(--fg); font-family: var(--body); font-size: 14px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding-block: 32px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 24px; }
+header h1 { font-family: var(--display); font-size: 28px; margin: 0 0 6px; text-wrap: balance; font-weight: 600 }
+header p { margin: 0; color: var(--fg-2); max-width: 62ch; line-height: 1.5 }
+.grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 24px; align-items: start }
+@media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr) } }
+
+.desk { position: relative; border-radius: 14px; overflow: hidden; min-height: 460px; padding: 28px;
+  background: radial-gradient(120% 90% at 15% 10%, var(--desk-b), transparent 60%), radial-gradient(90% 80% at 90% 90%, var(--desk-a), transparent 65%), var(--desk-c);
+  display: flex; flex-direction: column; align-items: flex-end; gap: 18px; }
+.desk .clock { align-self: flex-start; font-family: var(--display); font-size: 64px; font-weight: 500; letter-spacing: -1px; color: var(--fg); opacity: .9; font-variant-numeric: tabular-nums }
+.desk .clock small { display: block; font-family: var(--body); font-size: 14px; color: var(--fg-2); letter-spacing: 0; font-weight: 400 }
+.desk { padding-bottom: 76px }
+.tb { position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: rgba(20,24,32,.82); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid var(--glass-line); display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 12px; font-size: 12px; color: var(--fg) }
+.tb .apps { margin-right: auto; display: flex; gap: 6px } .tb .apps i { width: 28px; height: 28px; border-radius: 6px; background: rgba(255,255,255,.1) }
+.tb .tray { text-align: right; line-height: 1.25; font-variant-numeric: tabular-nums }
+.tbm { display: flex; gap: 2px; align-items: center; border-radius: 8px; padding: 2px; position: relative }
+.tbm:hover { background: rgba(255,255,255,.08) }
+.tbm button { background: none; border: 0; color: var(--fg); width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center; cursor: pointer }
+.tbm button:hover { background: rgba(255,255,255,.12) }
+.tbm button:disabled { color: var(--fg-3); cursor: not-allowed; background: none }
+.tbm button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.tbm svg { width: 15px; height: 15px; fill: currentColor }
+.tbm { padding: 2px 2px 5px; overflow: visible }
+.tbm .prog { position: absolute; left: 6px; right: 6px; bottom: 2px; height: 2px; border-radius: 1px; background: rgba(255,255,255,.14); overflow: hidden }
+.tbm .prog b { display: block; height: 100%; background: var(--accent); transition: width .9s linear }
+.tbm .who { width: 30px; height: 30px; border: 0; background: none; border-radius: 6px; display: grid; place-items: center; cursor: pointer; position: relative }
+.tbm .who .eq { display: flex; gap: 2px; align-items: flex-end; height: 12px }
+.tbm .who .eq i { width: 3px; border-radius: 1px; background: var(--accent); height: 4px }
+.tbm.on .who .eq i { animation: eq 1s ease-in-out infinite }
+.tbm.on .who .eq i:nth-child(2) { animation-delay: -.35s } .tbm.on .who .eq i:nth-child(3) { animation-delay: -.7s }
+@keyframes eq { 0%,100% { height: 4px } 50% { height: 12px } }
+.tbm .who .n { position: absolute; top: 2px; right: 1px; font-size: 9px; line-height: 12px; min-width: 12px; border-radius: 6px; background: var(--fg); color: #111; font-weight: 600 }
+.tbm .tip .t { font-variant-numeric: tabular-nums; color: var(--fg-2); margin-top: 4px; display: block }
+.tbm .tip .h { color: var(--fg-3); font-size: 11px; margin-top: 4px; display: block }
+.tb.light { background: rgba(243,245,248,.9); color: #1a1f27; border-top-color: rgba(0,0,0,.08) }
+.tb.light .apps i { background: rgba(0,0,0,.08) }
+.tb.light .tbm button { color: #1a1f27 } .tb.light .tbm button:disabled { color: rgba(26,31,39,.35) }
+.tb.light .tbm:hover, .tb.light .tbm button:hover { background: rgba(0,0,0,.06) }
+.tb.light .tbm .prog { background: rgba(0,0,0,.1) } .tb.light .tbm .prog b, .tb.light .who .eq i { background: #1f7a70 }
+.tbm .tip { position: absolute; bottom: 44px; right: 0; white-space: nowrap; background: rgba(20,24,32,.95); border: 1px solid var(--glass-line); border-radius: 8px; padding: 6px 10px; opacity: 0; pointer-events: none; transition: opacity .15s }
+.tbm:hover .tip { opacity: 1 }
+.tbm .tip span { color: var(--fg-2) }
+.tag { position: absolute; left: 28px; bottom: 62px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3) }
+
+.w { width: min(340px, 100%); background: var(--glass); border: 1px solid var(--glass-line); border-radius: 16px; backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); padding: 14px; display: grid; gap: 12px; box-shadow: 0 18px 40px rgba(0,0,0,.35) }
+.top { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 12px; align-items: center }
+.cover { width: 64px; height: 64px; border-radius: 10px; background: linear-gradient(135deg, #f0a86b, #c4487a 55%, #3b2a6b); display: grid; place-items: center; font-family: var(--display); font-size: 22px; color: rgba(255,255,255,.85) }
+.cover.yt { background: linear-gradient(135deg, #e0e6ee, #8996a8) ; color: #20262f }
+.meta { min-width: 0; display: grid; gap: 2px }
+.title { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.artist { color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.src { color: var(--fg-3); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; display: flex; gap: 6px; align-items: center }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+.dot.off { background: var(--fg-3) }
+
+.bar { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 8px; align-items: center; font-size: 11px; color: var(--fg-2); font-variant-numeric: tabular-nums }
+.track { position: relative; height: 16px; cursor: pointer }
+.track::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.18) }
+.fill { position: absolute; left: 0; top: 7px; height: 3px; border-radius: 2px; background: var(--fg) }
+.knob { position: absolute; top: 3px; width: 11px; height: 11px; border-radius: 50%; background: var(--fg); transform: translateX(-50%); opacity: 0; transition: opacity .15s }
+.track:hover .knob { opacity: 1 }
+.track.locked { cursor: not-allowed }
+.track.locked .fill { background: var(--fg-3) }
+
+.ctl { display: flex; justify-content: center; gap: 18px; align-items: center }
+.ctl button { background: none; border: 0; color: var(--fg); cursor: pointer; border-radius: 50%; width: 38px; height: 38px; display: grid; place-items: center }
+.ctl button:hover { background: rgba(255,255,255,.1) }
+.ctl button:focus-visible, .chips button:focus-visible, .opts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.ctl button.main { width: 46px; height: 46px; background: var(--fg); color: #111 }
+.ctl button:disabled { color: var(--fg-3); cursor: not-allowed; background: none }
+.ctl svg { width: 20px; height: 20px; fill: currentColor }
+
+.chips { display: flex; gap: 6px; flex-wrap: wrap }
+.chips button { font: inherit; font-size: 12px; color: var(--fg-2); background: rgba(255,255,255,.06); border: 1px solid var(--glass-line); border-radius: 999px; padding: 4px 10px; cursor: pointer; display: flex; gap: 6px; align-items: center }
+.chips button[aria-pressed="true"] { color: var(--fg); background: rgba(255,255,255,.16) }
+
+.mini { width: min(340px, 100%); display: grid; grid-template-columns: 36px minmax(0,1fr) auto; gap: 10px; align-items: center; padding: 8px 10px }
+.mini .cover { width: 36px; height: 36px; font-size: 13px; border-radius: 8px }
+.mini .ctl { gap: 2px } .mini .ctl button { width: 30px; height: 30px } .mini .ctl svg { width: 16px; height: 16px }
+
+.empty { text-align: center; color: var(--fg-2); padding: 18px 10px; line-height: 1.5 }
+.empty b { color: var(--fg); display: block; font-weight: 600 }
+
+aside { background: var(--panel); border-radius: 14px; padding: 20px; display: grid; gap: 18px }
+aside h2 { font-family: var(--display); font-size: 16px; margin: 0; font-weight: 600 }
+.opts { display: grid; gap: 8px }
+.opts button { text-align: left; font: inherit; color: var(--fg); background: rgba(255,255,255,.04); border: 1px solid var(--glass-line); border-radius: 10px; padding: 10px 12px; cursor: pointer; line-height: 1.4 }
+.opts button[aria-pressed="true"] { border-color: var(--accent); background: rgba(127,209,199,.08) }
+.opts button span { display: block; color: var(--fg-2); font-size: 12px }
+ul.notes { margin: 0; padding-left: 18px; color: var(--fg-2); line-height: 1.55; display: grid; gap: 6px }
+ul.notes b { color: var(--fg) }
+.phase { font-size: 11px; color: var(--accent); letter-spacing: .06em; text-transform: uppercase }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Widget de música do Vizu</h1>
+    <p>Protótipo navegável. Os dados são de exemplo:
+    no Vizu eles vêm do motor da fase 1, que lê a sessão de mídia do Windows.</p>
+  </header>
+
+  <div class="grid">
+    <div class="desk" id="desk">
+      <div class="clock" id="clock">14:32<small>terça, 1 de dezembro</small></div>
+      <div id="slot"></div>
+      <div class="tag">Área de trabalho (exemplo)</div>
+      <div class="tb"><div class="apps"><i></i><i></i><i></i></div><div id="tbslot"></div><div class="tray">14:32<br>01/12/2026</div></div>
+    </div>
+
+    <aside>
+      <div class="opts" role="group" aria-label="Situação">
+        <h2>Simular</h2>
+        <button id="o-two" aria-pressed="true">Spotify e YouTube abertos<span>Troca de player pelos chips</span></button>
+        <button id="o-live" aria-pressed="false">Transmissão ao vivo no YouTube<span>Sem duração, barra travada, sem próxima</span></button>
+        <button id="o-none" aria-pressed="false">Nada tocando<span>O motor devolve vazio</span></button>
+        <button id="o-mini" aria-pressed="false">Modo compacto<span>Uma linha, para a borda da tela</span></button>
+        <button id="o-bar" aria-pressed="false">Anexado à barra de tarefas<span>Só voltar, play/pause e avançar, ao lado do relógio</span></button>
+        <button id="o-light" aria-pressed="false">Barra de tarefas clara<span>Windows no tema claro</span></button>
+      </div>
+      <div>
+        <h2>Como o widget usa o motor</h2>
+        <ul class="notes">
+          <li><b>Chips</b>: lista de players e o atual do Windows.</li>
+          <li><b>Botão cinza</b>: comando que o player não aceita agora.</li>
+          <li><b>Barra</b>: clicar muda a posição, se o player deixar.</li>
+          <li><b>Tempo</b>: atualiza a cada 1 s, como o polling.</li>
+          <li><b>Capa</b>: por enquanto uma cor.<br>A capa real vem na <span class="phase">fase 2</span></li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const ICON = {
+  prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'
+};
+const players = {
+  spotify: { app: "Spotify", title: "Noite de Lua Cheia", artist: "Lagoa Azul", cls: "", letter: "LA", pos: 74, dur: 214, playing: true, can: { prev: true, next: true, seek: true } },
+  youtube: { app: "YouTube · Edge", title: "Como montar um painel de LED em casa", artist: "Oficina do Rafa", cls: "yt", letter: "▶", pos: 312, dur: 1265, playing: false, can: { prev: false, next: true, seek: true } },
+  live: { app: "YouTube · Edge", title: "Rádio lo-fi 24 horas", artist: "Canal Estúdio Calmo", cls: "yt", letter: "▶", pos: 0, dur: 0, playing: true, can: { prev: false, next: false, seek: false } }
+};
+let mode = "two", current = "spotify", mini = false;
+const fmt = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const list = () => mode === "two" ? ["spotify", "youtube"] : mode === "live" ? ["live"] : [];
+
+let bar = false;
+function renderBar(ids) {
+  const tb = document.getElementById("tbslot");
+  if (!bar || !ids.length) { tb.innerHTML = ""; return; } // nada tocando: some da barra
+  const p = players[current];
+  const pct = p.dur ? p.pos / p.dur * 100 : 100;
+  tb.innerHTML = `<div class="tbm ${p.playing ? "on" : ""}"><div class="tip">${p.title}<br><span>${p.artist} · ${p.app}</span>
+      <span class="t">${p.dur ? fmt(p.pos) + " / " + fmt(p.dur) : "Ao vivo"}</span>
+      ${ids.length > 1 ? `<span class="h">Clique nas barrinhas para trocar de player</span>` : ""}</div>
+    <button class="who" id="t-who" aria-label="Player: ${p.app}${ids.length > 1 ? " (trocar)" : ""}"><span class="eq"><i></i><i></i><i></i></span>${ids.length > 1 ? `<span class="n">${ids.length}</span>` : ""}</button>
+    <button id="t-prev" aria-label="Voltar" ${p.can.prev ? "" : "disabled"}>${ICON.prev}</button>
+    <button id="t-play" aria-label="${p.playing ? "Pausar" : "Tocar"}">${p.playing ? ICON.pause : ICON.play}</button>
+    <button id="t-next" aria-label="Avançar" ${p.can.next ? "" : "disabled"}>${ICON.next}</button>
+    <div class="prog"><b style="width:${pct}%"></b></div></div>`;
+  document.getElementById("t-who").onclick = () => { current = ids[(ids.indexOf(current) + 1) % ids.length]; render(); };
+  document.getElementById("t-play").onclick = () => { p.playing = !p.playing; render(); };
+  document.getElementById("t-prev").onclick = document.getElementById("t-next").onclick = () => { p.pos = 0; render(); };
+}
+function render() {
+  const slot = document.getElementById("slot");
+  const ids = list();
+  if (ids.length && !ids.includes(current)) current = ids[0];
+  renderBar(ids);
+  if (bar) { slot.innerHTML = ""; return; }
+  if (!ids.length) {
+    slot.innerHTML = `<div class="w"><div class="empty"><b>Nada tocando</b>Abra o Spotify, o YouTube ou outro player<br>e o widget aparece sozinho.</div></div>`;
+    return;
+  }
+  if (!ids.includes(current)) current = ids[0];
+  const p = players[current];
+  const pct = p.dur ? (p.pos / p.dur * 100) : 0;
+  const ctl = `<div class="ctl">
+      <button id="b-prev" aria-label="Anterior" ${p.can.prev ? "" : "disabled"}>${ICON.prev}</button>
+      <button id="b-play" class="main" aria-label="${p.playing ? "Pausar" : "Tocar"}">${p.playing ? ICON.pause : ICON.play}</button>
+      <button id="b-next" aria-label="Próxima" ${p.can.next ? "" : "disabled"}>${ICON.next}</button></div>`;
+  if (mini) {
+    slot.innerHTML = `<div class="w mini"><div class="cover ${p.cls}">${p.letter}</div>
+      <div class="meta"><div class="title">${p.title}</div><div class="artist">${p.artist}</div></div>${ctl}</div>`;
+  } else {
+    slot.innerHTML = `<div class="w">
+      <div class="top"><div class="cover ${p.cls}">${p.letter}</div>
+        <div class="meta"><div class="src"><span class="dot ${p.playing ? "" : "off"}"></span>${p.app}</div>
+        <div class="title">${p.title}</div><div class="artist">${p.artist}</div></div></div>
+      <div class="bar"><span>${p.dur ? fmt(p.pos) : "AO VIVO"}</span>
+        <div class="track ${p.can.seek && p.dur ? "" : "locked"}" id="track" role="slider" aria-label="Posição" aria-valuenow="${Math.round(p.pos)}" tabindex="0">
+          <div class="fill" style="width:${p.dur ? pct : 100}%"></div><div class="knob" style="left:${pct}%"></div></div>
+        <span>${p.dur ? fmt(p.dur) : ""}</span></div>
+      ${ctl}
+      ${ids.length > 1 ? `<div class="chips">${ids.map(id => `<button data-id="${id}" aria-pressed="${id === current}"><span class="dot ${players[id].playing ? "" : "off"}"></span>${players[id].app}</button>`).join("")}</div>` : ""}
+    </div>`;
+  }
+  document.getElementById("b-play").onclick = () => { p.playing = !p.playing; render(); };
+  const nx = document.getElementById("b-next"), pv = document.getElementById("b-prev");
+  if (nx) nx.onclick = () => { p.pos = 0; render(); };
+  if (pv) pv.onclick = () => { p.pos = 0; render(); };
+  const tr = document.getElementById("track");
+  if (tr && p.can.seek && p.dur) tr.onclick = e => { const r = tr.getBoundingClientRect(); p.pos = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * p.dur; render(); };
+  slot.querySelectorAll(".chips button").forEach(b => b.onclick = () => { current = b.dataset.id; render(); });
+}
+function setMode(m) {
+  if (m === "mini") mini = !mini; else if (m === "bar") bar = !bar; else mode = m;
+  document.getElementById("o-bar").setAttribute("aria-pressed", bar);
+  document.getElementById("o-two").setAttribute("aria-pressed", mode === "two");
+  document.getElementById("o-live").setAttribute("aria-pressed", mode === "live");
+  document.getElementById("o-none").setAttribute("aria-pressed", mode === "none");
+  document.getElementById("o-mini").setAttribute("aria-pressed", mini);
+  render();
+}
+document.getElementById("o-two").onclick = () => setMode("two");
+document.getElementById("o-live").onclick = () => setMode("live");
+document.getElementById("o-none").onclick = () => setMode("none");
+document.getElementById("o-mini").onclick = () => setMode("mini");
+document.getElementById("o-bar").onclick = () => setMode("bar");
+document.getElementById("o-light").onclick = e => { const on = document.querySelector(".tb").classList.toggle("light"); e.currentTarget.setAttribute("aria-pressed", on); if (on && !bar) setMode("bar"); };
+setInterval(() => { // polling de 1 s
+  for (const p of Object.values(players)) if (p.playing && p.dur) { p.pos += 1; if (p.pos >= p.dur) p.pos = 0; }
+  render();
+}, 1000);
+render();
+</script>

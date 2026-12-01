@@ -3,8 +3,8 @@
 // (Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows 10 1809+).
 //
 // As interfaces WinRT são declaradas aqui à mão (o MinGW não traz windows.media.control.h).
-// Origem dos IIDs e da ordem dos métodos: Windows SDK 10.0.26100.0, arquivo
-// Include/10.0.26100.0/winrt/windows.media.control.idl (pacote NuGet Microsoft.Windows.SDK.CPP 10.0.26100.9457).
+// Origem dos IIDs e da ordem dos métodos: Windows SDK 10.0.26100.0, arquivos
+// Include/10.0.26100.0/winrt/windows.media.control.idl e windows.storage.streams.idl (capa, fase 2) (pacote NuGet Microsoft.Windows.SDK.CPP 10.0.26100.9457).
 // A ordem dos métodos na vtable PRECISA ser a do .idl: um método fora do lugar chama outro método sem aviso.
 //
 // Fase 1: só o motor, sem interface. Atualiza por polling a cada 1 s numa thread própria (MTA), para nunca travar
@@ -18,6 +18,9 @@
 #include <atomic>
 #include <deque>
 #include <condition_variable>
+#include <memory>
+#include <map>
+#include <wincodec.h>
 
 namespace media {
 
@@ -33,6 +36,12 @@ struct IAsyncBool : public IInspectable {
 
 // GlobalSystemMediaTransportControlsSessionPlaybackStatus
 enum Status { Closed = 0, Opened = 1, Changing = 2, Stopped = 3, Playing = 4, Paused = 5 };
+
+// {CC254827-4B3D-438F-9232-10C76BC7E038} IRandomAccessStreamWithContentType: só repassado como IUnknown.
+// {33EE3134-1DD6-4E3A-8067-D1C162E8642B}
+struct IRandomAccessStreamReference : public IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE OpenReadAsync(IAsyncResult<IInspectable>**) = 0; // IAsyncOperation<IRandomAccessStreamWithContentType*>
+};
 
 // {6501A3E6-BC7A-503A-BB1B-68F158F3FB03}
 struct IPlaybackControls : public IInspectable {
@@ -84,7 +93,7 @@ struct IMediaProperties : public IInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_Genres(IInspectable**) = 0;        // IVectorView<HSTRING> (não usado)
     virtual HRESULT STDMETHODCALLTYPE get_AlbumTrackCount(INT32*) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_PlaybackType(IInspectable**) = 0;  // IReference<MediaPlaybackType> (não usado)
-    virtual HRESULT STDMETHODCALLTYPE get_Thumbnail(IInspectable**) = 0;     // IRandomAccessStreamReference (fase 2)
+    virtual HRESULT STDMETHODCALLTYPE get_Thumbnail(IRandomAccessStreamReference**) = 0; // capa (pode vir nula)
 };
 
 // {7148C835-9B14-5AE2-AB85-DC9B1C14E1A8}
@@ -127,6 +136,10 @@ struct ISessionManagerStatics : public IInspectable {
 
 struct Commands { bool play = false, pause = false, toggle = false, next = false, prev = false, seek = false; };
 
+// Capa do álbum já decodificada: BGRA pré-multiplicado (pronto para AlphaBlend/Direct2D), lado maior <= kCoverSide.
+struct Cover { UINT w = 0, h = 0; std::vector<BYTE> bgra; };
+constexpr UINT kCoverSide = 256;
+
 struct Player {
     std::wstring app;              // AppUserModelId do player (ex.: Spotify.exe, MSEdge)
     std::wstring title, artist, album;
@@ -134,6 +147,7 @@ struct Player {
     INT64 position = 0;            // 100 ns, já estimada até agora se estiver tocando
     INT64 duration = 0;            // 100 ns (0 = desconhecida, ex.: transmissão ao vivo)
     Commands can;                  // comandos que este player aceita agora
+    std::shared_ptr<const Cover> cover; // nula = sem capa (o player não mandou, ou ainda não chegou)
     bool playing() const { return status == Playing; }
 };
 
@@ -213,8 +227,66 @@ inline Player Read(ISession* s) {
     return p;
 }
 
-// Lê todos os players do gerenciador. mgr nulo = vazio.
-inline Snapshot Poll(ISessionManager* mgr) {
+// Decodifica uma imagem (PNG/JPEG/BMP...) com o WIC e reduz para lado maior <= maxSide. Falha = nulo.
+inline std::shared_ptr<const Cover> DecodeCover(IStream* src, UINT maxSide = kCoverSide) {
+    if (!src || !maxSide) return nullptr;
+    IWICImagingFactory* f = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    IWICFormatConverter* cv = nullptr;
+    std::shared_ptr<Cover> out;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&f)) &&
+        SUCCEEDED(f->CreateDecoderFromStream(src, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h && w <= 16384 && h <= 16384) {
+        UINT tw = w, th = h;
+        if (w > maxSide || h > maxSide) {
+            if (w >= h) { tw = maxSide; th = (UINT)((UINT64)h * maxSide / w); } else { th = maxSide; tw = (UINT)((UINT64)w * maxSide / h); }
+            tw = tw ? tw : 1;
+            th = th ? th : 1;
+        }
+        IWICBitmapSource* srcBmp = frame;
+        if ((tw != w || th != h) && SUCCEEDED(f->CreateBitmapScaler(&sc)) && SUCCEEDED(sc->Initialize(frame, tw, th, WICBitmapInterpolationModeFant))) srcBmp = sc;
+        else { tw = w; th = h; }
+        if (SUCCEEDED(f->CreateFormatConverter(&cv)) &&
+            SUCCEEDED(cv->Initialize(srcBmp, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+            auto c = std::make_shared<Cover>();
+            c->w = tw; c->h = th; c->bgra.resize((size_t)tw * th * 4);
+            if (SUCCEEDED(cv->CopyPixels(nullptr, tw * 4, (UINT)c->bgra.size(), c->bgra.data()))) out = c;
+        }
+    }
+    for (IUnknown* u : {(IUnknown*)cv, (IUnknown*)sc, (IUnknown*)frame, (IUnknown*)dec, (IUnknown*)f}) if (u) u->Release();
+    return out;
+}
+
+// Lê a capa da faixa atual do player. Sem capa ou falha = nulo.
+inline std::shared_ptr<const Cover> ReadCover(ISession* s, UINT maxSide = kCoverSide) {
+    std::shared_ptr<const Cover> out;
+    IAsyncResult<IMediaProperties>* op = nullptr;
+    IMediaProperties* mp = nullptr;
+    IRandomAccessStreamReference* ref = nullptr;
+    IAsyncResult<IInspectable>* open = nullptr;
+    IInspectable* ras = nullptr;
+    IStream* st = nullptr;
+    if (s && SUCCEEDED(s->TryGetMediaPropertiesAsync(&op)) && op && SUCCEEDED(pdfrt::Wait(op, kTimeout)) && SUCCEEDED(op->GetResults(&mp)) && mp &&
+        SUCCEEDED(mp->get_Thumbnail(&ref)) && ref && SUCCEEDED(ref->OpenReadAsync(&open)) && open && SUCCEEDED(pdfrt::Wait(open, kTimeout)) &&
+        SUCCEEDED(open->GetResults(&ras)) && ras && SUCCEEDED(CreateStreamOverRandomAccessStream(ras, IID_IStream, (void**)&st)) && st)
+        out = DecodeCover(st, maxSide);
+    for (IUnknown* u : {(IUnknown*)st, (IUnknown*)ras, (IUnknown*)open, (IUnknown*)ref, (IUnknown*)mp, (IUnknown*)op}) if (u) u->Release();
+    return out;
+}
+
+// Guarda a capa de cada player por faixa: só pede de novo quando a faixa muda. Alguns players mandam a capa
+// um pouco depois do título, então sem capa tenta mais algumas vezes (uma por atualização).
+struct CoverCache {
+    struct Entry { std::wstring track; std::shared_ptr<const Cover> cover; int tries = 0; };
+    std::map<std::wstring, Entry> byApp;
+    static constexpr int kMaxTries = 5;
+};
+
+// Lê todos os players do gerenciador. mgr nulo = vazio. Com cache, também traz a capa.
+inline Snapshot Poll(ISessionManager* mgr, CoverCache* covers = nullptr) {
     Snapshot snap;
     if (!mgr) return snap;
     std::wstring cur;
@@ -227,6 +299,14 @@ inline Snapshot Poll(ISessionManager* mgr) {
             ISession* s = nullptr;
             if (SUCCEEDED(v->GetAt(i, &s)) && s) {
                 snap.players.push_back(Read(s));
+                if (covers) {
+                    Player& p = snap.players.back();
+                    CoverCache::Entry& e = covers->byApp[p.app];
+                    std::wstring track = p.title + L"\x1f" + p.artist + L"\x1f" + p.album;
+                    if (e.track != track) { e.track = track; e.cover = nullptr; e.tries = 0; }
+                    if (!e.cover && e.tries < CoverCache::kMaxTries && !p.title.empty()) { ++e.tries; e.cover = ReadCover(s); }
+                    p.cover = e.cover;
+                }
                 if (snap.current < 0 && !cur.empty() && snap.players.back().app == cur) snap.current = (int)snap.players.size() - 1;
                 s->Release();
             }
@@ -234,6 +314,11 @@ inline Snapshot Poll(ISessionManager* mgr) {
         v->Release();
     }
     if (snap.current < 0 && !snap.players.empty()) snap.current = 0;
+    if (covers) for (auto it = covers->byApp.begin(); it != covers->byApp.end();) { // player fechado: solta a capa
+        bool open = false;
+        for (const Player& p : snap.players) if (p.app == it->first) { open = true; break; }
+        it = open ? std::next(it) : covers->byApp.erase(it);
+    }
     return snap;
 }
 
@@ -294,6 +379,7 @@ class Engine {
         // MTA: as respostas dos players chegam em outras threads e a espera não depende de mensagens desta.
         HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         ISessionManager* mgr = nullptr;
+        CoverCache covers;
         DWORD lastTry = 0;
         bool first = true;
         for (;;) {
@@ -303,7 +389,7 @@ class Engine {
                 { std::lock_guard<std::mutex> l(m_); if (q_.empty()) break; r = q_.front(); q_.pop_front(); }
                 Send(mgr, r.app, r.cmd, r.pos);
             }
-            Snapshot s = Poll(mgr);
+            Snapshot s = Poll(mgr, &covers);
             {
                 std::unique_lock<std::mutex> l(m_);
                 snap_ = std::move(s);

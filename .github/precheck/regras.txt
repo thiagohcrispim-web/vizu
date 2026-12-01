@@ -257,3 +257,15 @@ arquivos: Media.inc.h
 exigido: IID_ISessionManagerStatics = \{0x2050C4EE, 0x11A0, 0x57DE, \{0xAE, 0xD7, 0xC9, 0x7C, 0x70, 0x33, 0x82, 0x45\}\}
 motivo: IID de IGlobalSystemMediaTransportControlsSessionManagerStatics conforme windows.media.control.idl. IID errado = widget sempre vazio
 origem: v19.8.x (widget de música, fase 1)
+
+id: midia-ordem-vtable-capa
+arquivos: Media.inc.h
+exigido: (?s)get_Title\(.*?get_Subtitle\(.*?get_AlbumArtist\(.*?get_Artist\(.*?get_AlbumTitle\(.*?get_TrackNumber\(.*?get_Genres\(.*?get_AlbumTrackCount\(.*?get_PlaybackType\(.*?get_Thumbnail\(IRandomAccessStreamReference
+motivo: a capa é o 10º método de MediaProperties (windows.media.control.idl). Fora de ordem, o widget chama outro método achando que é a capa e lê memória errada
+origem: v19.8.x (widget de música, fase 2)
+
+id: midia-capa-iid-referencia
+arquivos: Media.inc.h
+exigido: \{33EE3134-1DD6-4E3A-8067-D1C162E8642B\}
+motivo: IRandomAccessStreamReference (windows.storage.streams.idl): OpenReadAsync é o único método. Confira o IID no SDK antes de mudar
+origem: v19.8.x (widget de música, fase 2)
