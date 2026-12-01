@@ -3,7 +3,7 @@
 <h3 align="center">Veja todos os seus arquivos de design no Windows,<br>mesmo sem os programas instalados.</h3>
 
 <p align="center">
-  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.7_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
+  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.8_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
 </p>
 
 ---
@@ -99,7 +99,7 @@ desligado nas Configurações.
 
 ## Instalar
 
-1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.7_x64.exe)** e abra. Não precisa de administrador.
+1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_19.8.8_x64.exe)** e abra. Não precisa de administrador.
 2. Pronto: as miniaturas aparecem conforme você navega pelas pastas.
 
 Para atualizar, o Vizu avisa sozinho quando sai versão nova. Para desinstalar, rode o instalador de novo ou use
@@ -160,7 +160,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 
 - Compilar no Linux: `./build.sh` (MinGW `g++-mingw-w64-x86-64-posix`; os headers mais novos do mingw-w64 estão em `third_party/`).
 - O GitHub Actions compila a cada envio e publica o instalador como artefato (`.github/workflows/build.yml`).
-- Instalação silenciosa: `Vizu_Setup_19.8.7_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
+- Instalação silenciosa: `Vizu_Setup_19.8.8_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
 - Diagnóstico de um arquivo: `Vizu.exe /diag "arquivo"` ou arraste o arquivo sobre `diagnostico.bat`. Sem arquivo (`Vizu.exe /diag` ou dois cliques no `.bat`): diagnóstico do Espaço e do Alt.
 - A biblioteca `DesignThumbs.dll` (miniaturas do Explorer) e a chave de registro `HKCU\Software\DesignThumbs` mantêm o
   nome antigo, para não quebrar as miniaturas nem as configurações de quem já usa.
@@ -169,6 +169,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 <details>
 <summary><b>Histórico de versões</b></summary>
 
+- **v19.8.8** — Widget de bateria: além do Bluetooth, agora lê a bateria de mouses, teclados e fones com receptor USB de 2,4 GHz que informam o nível pelo padrão HID e de aparelhos Logitech (receptores Unifying/Lightspeed e fones com dongle, pelo protocolo HID++). Só leitura: nada é gravado no aparelho. Razer, SteelSeries e outros protocolos próprios continuam de fora. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.8/Vizu_Setup_19.8.8_x64.exe)
 - **v19.8.7** — Widgets anexados à barra de tarefas não somem mais depois de um print, de um programa em tela cheia, de um clique na área de trabalho ou do Win+D: voltam para cima da barra na hora, como o relógio. Os widgets também não param mais de atualizar depois de uma tela cheia. Widget de música anexado: barrinhas animadas suaves enquanto toca, na cor do tema escolhido. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.7/Vizu_Setup_19.8.7_x64.exe)
 - **v19.8.6** — Widget de música: mostra e controla o que está tocando no Spotify, no YouTube, no Deezer, no Media Player e em qualquer player que avise o Windows. Cartão com capa, título, artista, barra de posição clicável, voltar, tocar/pausar e avançar, e chips para escolher o player. Pode ficar anexado à barra de tarefas só com os três botões, barrinhas que mostram se está tocando (clique troca de player) e uma dica com título e tempo ao passar o mouse. Tem também um modo compacto de uma linha. Liga em Configurações › Monitor. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.6/Vizu_Setup_19.8.6_x64.exe)
 - **v19.8.5** — The_Eye: tamanho do olho de 30% a 100% no Avançado. De vez em quando o olho fica bravo, com fogo mais forte e a imagem tremendo; raramente dá um susto: cresce rápido, treme, olha os quatro cantos, encara o meio e volta ao tamanho normal. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.5/Vizu_Setup_19.8.5_x64.exe)
