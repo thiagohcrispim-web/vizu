@@ -1,0 +1,26 @@
+name: Raster trace engine tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: trace
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: cargo test --release --locked
+      - name: Build vizu-trace.exe
+        run: cargo build --release --locked
+      - name: Trace a real PNG end to end
+        run: |
+          python -c "import struct,zlib;w=h=256;raw=b''.join(b'\x00'+b''.join((b'\xdc\x14\x14' if (x-128)**2+(y-128)**2<6400 else b'\xff\xff\xff') for x in range(w)) for y in range(h));c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d));open('t.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))"
+          ./target/release/vizu-trace.exe t.png t.svg
+          grep -q "<path" t.svg
+          ! ./target/release/vizu-trace.exe missing.png out.svg

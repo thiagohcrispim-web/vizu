@@ -31,3 +31,6 @@ engines/Peek.cpp
 engines/Peek.h
 engines/SvgWriter.h
 engines/VectorSink.cpp
+
+# Motor Rust de vetorização (Fase A). Exe separado, testado em trace-tests.yml; ainda não ligado ao Vizu.cpp
+trace/
