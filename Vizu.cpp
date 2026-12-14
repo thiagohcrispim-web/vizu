@@ -1460,11 +1460,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             std::string u = vec::Utf8(L"\xFEFF" + details);
             HANDLE f = CreateFileW(g_toastLog.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
             if (f != INVALID_HANDLE_VALUE) { DWORD n; WriteFile(f, u.data(), (DWORD)u.size(), &n, nullptr); CloseHandle(f); }
-            if (r->outputs.empty()) {
-                std::wstring first = r->errors[0].substr(0, r->errors[0].find(L'\n'));
-                if (first.size() > 140) first = first.substr(0, 140) + L"…";
-                g_toastAction = 3;
-                ShowToast(T(L"Não foi possível converter · clique para detalhes", L"Couldn't convert · click for details", L"No se pudo convertir · clic para detalles"), first, 9000, 2);
+            // qualquer falha avisa, mesmo quando parte do lote deu certo; o aviso fica até o clique
+            std::wstring first = r->errors[0].substr(0, r->errors[0].find(L'\n'));
+            if (first.size() > 140) first = first.substr(0, 140) + L"…";
+            int bad = r->failed > 0 ? r->failed : (int)r->errors.size();
+            int all = (int)g_toastTotal > bad ? (int)g_toastTotal : bad;
+            std::wstring title = r->outputs.empty()
+                ? std::wstring(T(L"Não foi possível converter · clique para detalhes", L"Couldn't convert · click for details", L"No se pudo convertir · clic para detalles"))
+                : std::to_wstring(bad) + T(L" de ", L" of ", L" de ") + std::to_wstring(all) +
+                  T(L" arquivos não foram convertidos · clique para detalhes", L" files weren't converted · click for details", L" archivos no se convirtieron · clic para detalles");
+            g_toastAction = 3;
+            ShowToast(title, first, 0, 2);
+            if (diag::ConsentPending()) { // instalação nova: a primeira falha pergunta antes de qualquer envio
+                int a = MessageBoxW(g_wnd, T(L"Enviamos só o tipo do arquivo e a mensagem de erro. O arquivo e o nome dele não saem do computador.\n\nVocê pode mudar isso depois em Configurações › Sistema.",
+                                             L"We only send the file type and the error message. The file and its name never leave your computer.\n\nYou can change this later in Settings › System.",
+                                             L"Solo enviamos el tipo de archivo y el mensaje de error. El archivo y su nombre no salen del equipo.\n\nPuedes cambiarlo luego en Configuración › Sistema."),
+                                       T(L"Enviar este erro para melhorar o Vizu?", L"Send this error to help improve Vizu?", L"¿Enviar este error para mejorar Vizu?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
+                diag::SetConsent(a == IDYES);
             }
         }
         delete r;
@@ -1787,7 +1799,7 @@ static UINT SelectionKinds(const std::vector<std::wstring>& files) {
 
 // ---------- menu circular (segurar Alt) ----------
 
-struct Slice { std::wstring label; const wchar_t* icon; std::function<void()> act; std::wstring exe; int slot = -1; }; // exe/slot: atalho de programa
+struct Slice { std::wstring label; const wchar_t* icon; std::function<void()> act; std::wstring exe; int slot = -1; bool off = false; }; // off: aparece cinza e o clique só explica o motivo // exe/slot: atalho de programa
 struct Side { std::wstring name; std::vector<Slice> items; };
 static std::vector<Side> g_sides;
 static int g_side, g_ringHot = -2;   // -1 = centro (troca de lado), -2 = nada
@@ -1885,11 +1897,21 @@ static void BuildSides() {
         Side s{T(L"Converter", L"Convert", L"Convertir"), {}};
         if (k & (kSelImage | kSelPalette | kSelFont)) {
             static const ops::Format order[] = {ops::kPng, ops::kJpg, ops::kPdf, ops::kWebp, ops::kTiff, ops::kSvg, ops::kEps};
-            bool allVector = !files.empty() && vec::Available(), allCdr = !files.empty();
-            for (const auto& file : files) { allVector &= vec::IsInput(file); allCdr &= cdrv::IsCdr(file); }
+            bool engine = vec::Available(), vectorIn = !files.empty(), allCdr = !files.empty();
+            for (const auto& file : files) { vectorIn &= vec::IsInput(file); allCdr &= cdrv::IsCdr(file); }
+            bool allVector = engine && vectorIn;
             for (ops::Format f : order) {
-                if (f == ops::kEps && !allVector) continue;            // EPS: motor Inkscape (Vizu Ultra)
-                if (f == ops::kSvg && !allVector && !allCdr) continue; // SVG: CorelDRAW já sai sem o Inkscape
+                // EPS: motor Inkscape (Vizu Ultra); SVG: CorelDRAW já sai sem o Inkscape.
+                // Indisponível não some: fica cinza e o clique explica o motivo (o menu não muda de forma).
+                if ((f == ops::kEps && !allVector) || (f == ops::kSvg && !allVector && !allCdr)) {
+                    std::wstring why = !vectorIn
+                        ? std::wstring(ops::Name(f)) + T(L" só funciona quando todos os arquivos são vetoriais (AI, SVG, PDF)", L" only works when every file is vector (AI, SVG, PDF)", L" solo funciona cuando todos los archivos son vectoriales (AI, SVG, PDF)")
+                        : std::wstring(ops::Name(f)) + T(L" precisa do Vizu Ultra (pacote de desenho, 100 MB)", L" needs Vizu Ultra (drawing pack, 100 MB)", L" necesita Vizu Ultra (paquete de dibujo, 100 MB)");
+                    Slice off{ops::Name(f), L"\uE91B", [why] { ShowToast(T(L"Indisponível para esta seleção", L"Not available for this selection", L"No disponible para esta selección"), why, 7000, 0); }};
+                    off.off = true;
+                    s.items.push_back(off);
+                    continue;
+                }
                 jobs::Job j = BaseJob(); j.format = f;
                 std::wstring name = ops::Name(f);
                 const wchar_t* icon = f == ops::kPdf ? L"\uE8A5" : L"\uE91B";
@@ -2163,6 +2185,7 @@ static HBITMAP RingBitmap() {
         float bw = min(rm * step * 0.95f, 96 * s);
         if (formats) { // só o nome do formato
             const std::wstring& lab = side.items[i].label;
+            if (side.items[i].off) col.a *= 0.4f; // indisponível: cinza
             D2D1_RECT_F lr = D2D1::RectF(cx - bw / 2, cy - 11 * s, cx + bw / 2, cy + 11 * s);
             p.TextSpaced(lab, lr, hot && !classic ? 15.5f : 13, col, classic ? DWRITE_FONT_WEIGHT_MEDIUM : hot ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_SEMI_BOLD, 0.08f); // letras espaçadas
         } else {
@@ -2892,8 +2915,8 @@ static std::vector<std::wstring> FolderList();
 static std::wstring FolderListPath(bool create);
 static void CheckForUpdates(bool manual);
 
-static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
-static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
+static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Relatórios de erro anônimos (numa instalação nova, o Vizu pergunta antes do primeiro envio; ligue ou desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
+static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Anonymous error reports (on a new install, Vizu asks before the first report; turn on or off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
 
 static const wchar_t* kAbout =
     L"O Vizu ensina o Explorer a entender arquivos de design e fotografia: miniaturas e painel de visualização (Alt+P) "
@@ -3643,6 +3666,7 @@ static void PaintSettings(HWND h) {
         std::vector<SRow> adv = {
             {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tempo segurando", L"Hold time", L"Tiempo manteniendo"), T(L"Quanto tempo Alt precisa ficar pressionado", L"How long Alt must be held", L"Cuánto tiempo hay que mantener Alt")); rstep(r, kDelayMinus, kDelayPlus, std::to_wstring(g_cfg.altDelay) + L" ms"); }},
             {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Resolução", L"Resolution", L"Resolución"), T(L"Para os formatos de imagem", L"For image formats", L"Para los formatos de imagen")); rseg(r, 180 * s, {L"72 dpi", L"300 dpi"}, g_cfg.dpi300 ? 1 : 0, kDpi72); }},
+            {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cores", L"Colors", L"Colores"), T(L"Saem em RGB; CMYK vira RGB sem perfil de cor (ICC)", L"Output is RGB; CMYK becomes RGB without a color profile (ICC)", L"Salen en RGB; CMYK pasa a RGB sin perfil de color (ICC)")); }},
             {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, L"PDF", T(L"Compacto ou sem compressão", L"Compressed or uncompressed", L"Comprimido o sin compresión")); rseg(r, 240 * s, {T(L"Compactado", L"Compressed", L"Comprimido"), T(L"Sem compressão", L"Uncompressed", L"Sin compresión")}, g_cfg.pdfRaw ? 1 : 0, kPdfSmall); }},
             {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Qualidade JPG e PDF", L"JPG and PDF quality", L"Calidad JPG y PDF"), nullptr); rstep(r, kQualMinus, kQualPlus, std::to_wstring(g_cfg.quality) + L"%"); }},
             {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Qualidade WEBP", L"WEBP quality", L"Calidad WEBP"), T(L"Menor = arquivo menor (75 é o ponto ideal)", L"Lower = smaller file (75 is the sweet spot)", L"Menor = archivo más pequeño (75 es lo ideal)")); rstep(r, kWebpMinus, kWebpPlus, std::to_wstring(g_cfg.webpQuality) + L"%"); }},
@@ -3651,41 +3675,6 @@ static void PaintSettings(HWND h) {
         advanced(rows, kSecConv, std::move(adv));
     }
     drawSection(T(L"Converter", L"Convert", L"Convertir"), rows);
-
-    // TEMPO: Relógio e Agenda; o resto em Avançado
-    rows = {
-        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Mini-relógio flutuante", L"Enable floating mini clock", L"Activar mini reloj flotante"), T(L"Mostra hora e data no fundo do Windows", L"Shows time and date on the Windows desktop", L"Muestra hora y fecha en el escritorio de Windows")); rtoggle(kClockOn, r, g_clock.time); }},
-        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Agenda", L"Enable Agenda", L"Activar Agenda"), T(L"Mostra seus próximos compromissos", L"Shows your upcoming appointments", L"Muestra tus próximos compromisos")); rtoggle(kAgendaOn, r, g_clock.agendaOn); }},
-    };
-    {
-        std::vector<SRow> adv;
-        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho do relógio", L"Clock size", L"Tamaño del reloj"), nullptr); rseg(r, 200 * s, {L"100%", L"90%", L"70%"}, g_clock.scalePct == 90 ? 1 : g_clock.scalePct == 70 ? 2 : 0, kClk100); }});
-        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fonte do relógio", L"Clock font", L"Fuente del reloj"), T(L"Qualquer fonte instalada no Windows", L"Any font installed in Windows", L"Cualquier fuente instalada en Windows")); wchar_t b[96]; swprintf(b, 96, L"%ls · %lu px", g_clock.font.c_str(), g_clock.fontPx); rpill(r, kClockFont, b, 170 * s); }});
-        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"O relógio do Windows some enquanto estiver anexado", L"The Windows clock hides while attached", L"El reloj de Windows se oculta mientras esté anclado")); rtoggle(kClockDock, r, g_clock.docked); }});
-        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Roubo de tempo", L"Enable Time theft", L"Activar Robo de tiempo"), T(L"Caveira: conta quem te interrompeu", L"Skull: counts who interrupted you", L"Calavera: cuenta quién te interrumpió")); rtoggle(kTheftOn, r, g_clock.theftOn); }});
-        if (g_clock.theftOn)
-            adv.push_back({SH, 2, [&](D2D1_RECT_F r) { rlabel(r, T(L"Histórico", L"History", L"Historial"), T(L"Hoje e últimos 7 dias", L"Today and last 7 days", L"Hoy y últimos 7 días")); rpill(r, kTheftHist, T(L"Abrir", L"Open", L"Abrir"), 90 * s); }});
-        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Foco · Pomodoro", L"Enable Focus · Pomodoro", L"Activar Enfoque · Pomodoro"), T(L"Foco e pausa por cores", L"Focus and break by color", L"Enfoque y pausa por colores")); rtoggle(kFocoOn, r, g_clock.pomoOn); }});
-        if (g_clock.pomoOn) {
-            adv.push_back({SH, 2, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tempos", L"Times", L"Tiempos"), T(L"Foco · pausa · pausa longa, em minutos", L"Focus · break · long break, in minutes", L"Enfoque · pausa · pausa larga, en minutos")); rseg(r, 270 * s, {L"25 · 5 · 15", L"50 · 10 · 20", L"15 · 3 · 10"}, (int)g_clock.pomoTimes, kPomoT0); }});
-            adv.push_back({SH, 2, [&](D2D1_RECT_F r) {
-                rlabel(r, T(L"Cores do Pomodoro", L"Pomodoro colors", L"Colores del Pomodoro"), T(L"Foco / pausa", L"Focus / break", L"Enfoque / pausa"));
-                D2D1_RECT_F box = rbox(r, 3 * 50 * s);
-                float cy = (box.top + box.bottom) / 2;
-                for (int i = 0; i < 3; ++i) {
-                    float px = box.left + i * 50 * s + 6 * s;
-                    D2D1_RECT_F all = D2D1::RectF(px - 4 * s, cy - 15 * s, px + 42 * s, cy + 15 * s);
-                    bool hh = hit(kPomoC0 + i, all), sel = (int)g_clock.pomoColors == i;
-                    p.Fill(D2D1::RectF(px, cy - 11 * s, px + 38 * s, cy + 11 * s), 11 * s, ui::Rgba(kPomoPairs[i][1]));
-                    p.Fill(D2D1::RectF(px, cy - 11 * s, px + 27 * s, cy + 11 * s), 11 * s, ui::Rgba(kPomoPairs[i][0]));
-                    p.Fill(D2D1::RectF(px + 19 * s, cy - 11 * s, px + 27 * s, cy + 11 * s), 0, ui::Rgba(kPomoPairs[i][1]));
-                    if (sel || hh) p.Stroke(all, 15 * s, sel ? th.text : th.text2, 1.4f * s);
-                }
-            }});
-        }
-        advanced(rows, kSecTime, std::move(adv));
-    }
-    drawSection(T(L"Tempo", L"Time", L"Tiempo"), rows);
 
     // LIMPEZA
     rows = {
@@ -3703,50 +3692,6 @@ static void PaintSettings(HWND h) {
     }
     drawSection(T(L"Limpeza", L"Cleanup", L"Limpieza"), rows);
 
-    // MONITOR: widgets flutuantes (disco, desempenho, uso de IA e bateria)
-    rows = {
-        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de disco", L"Disk widget", L"Widget de disco"), T(L"Espaço livre sempre visível na área de trabalho", L"Free space always visible on the desktop", L"Espacio libre siempre visible en el escritorio")); rtoggle(kTogDiskW, r, WidgetOn(kWDisk)); }},
-    };
-    if (WidgetOn(kWDisk)) {
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar com pouco espaço", L"Warn when space is low", L"Avisar con poco espacio"), T(L"Contorno de destaque quando o disco passa do limite", L"Highlighted outline when the disk crosses the limit", L"Contorno destacado cuando el disco pasa el límite")); rtoggle(kTogDiskWarn, r, ReadDword(L"DiskWarn", 1) != 0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite", L"Limit", L"Límite"), T(L"Espaço livre mínimo no disco", L"Minimum free space on the disk", L"Espacio libre mínimo en el disco")); rstep(r, kDiskLimMinus, kDiskLimPlus, std::to_wstring(ReadDword(L"DiskLimit", 10)) + L"%"); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Discos", L"Disks", L"Discos"), T(L"Quais aparecem no widget", L"Which ones the widget shows", L"Cuáles aparecen en el widget")); rseg(r, 250 * s, {T(L"Só o do Windows", L"Windows only", L"Solo el de Windows"), T(L"Todos", L"All", L"Todos")}, ReadDword(L"DiskAll", 0) ? 1 : 0, kDiskAll0); }});
-    }
-    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de desempenho", L"Performance widget", L"Widget de rendimiento"), T(L"Mostra se o PC está lento e o que está pesando", L"Shows whether your PC is slow and what's heavy", L"Muestra si el PC está lento y qué pesa")); rtoggle(kTogPerfW, r, WidgetOn(kWPerf)); }});
-    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de uso de IA", L"AI usage widget", L"Widget de uso de IA"), T(L"Limites do Claude e do ChatGPT, preso na borda da tela", L"Claude and ChatGPT limits, docked to the screen edge", L"Límites de Claude y ChatGPT, en el borde de la pantalla")); rtoggle(kTogAiW, r, WidgetOn(kWAi)); }});
-    if (WidgetOn(kWAi)) {
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Borda", L"Edge", L"Borde"), T(L"Ou arraste o widget até outra borda", L"Or drag the widget to another edge", L"O arrastra el widget a otro borde"));
-            int e = (int)min(3ul, (unsigned long)ReadDword(L"AiEdge", 0)); int sel = e == 1 ? 0 : e == 0 ? 1 : e; // ordem na tela: esquerda, direita, topo, base
-            rseg(r, 300 * s, {T(L"Esquerda", L"Left", L"Izquierda"), T(L"Direita", L"Right", L"Derecha"), T(L"Topo", L"Top", L"Arriba"), T(L"Base", L"Bottom", L"Abajo")}, sel, kAiEdge0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Posição", L"Position", L"Posición"), T(L"Volta o trilho para o meio da borda", L"Moves the rail back to the middle of the edge", L"Devuelve el riel al centro del borde")); rpill(r, kAiRecenter, T(L"Recentralizar", L"Recenter", L"Recentrar"), 150 * s); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Exibição", L"Display", L"Visualización"), T(L"Recolhido, o trilho vira uma faixa fina na borda", L"Collapsed, the rail becomes a thin strip on the edge", L"Recogido, el riel queda como una franja fina en el borde"));
-            rseg(r, 330 * s, {T(L"Sempre exibir", L"Always show", L"Mostrar siempre"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor"), T(L"Ocultar", L"Hide", L"Ocultar")}, NotchShowMode(), kAiShow0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Do trilho; o cartão continua no tamanho normal", L"Of the rail; the card keeps its normal size", L"Del riel; la tarjeta mantiene su tamaño normal"));
-            rseg(r, 270 * s, {T(L"Pequeno", L"Small", L"Pequeño"), T(L"Médio", L"Medium", L"Mediano"), T(L"Grande", L"Large", L"Grande")}, (int)min(2ul, (unsigned long)ReadDword(L"AiSize", 1)), kAiSize0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anel semanal", L"Weekly ring", L"Anillo semanal"), T(L"Um segundo anel, mais fino, com a cota da semana", L"A second, thinner ring with the weekly quota", L"Un segundo anillo, más fino, con la cuota semanal"));
-            rseg(r, 270 * s, {T(L"Desativado", L"Off", L"Desactivado"), T(L"Dentro", L"Inside", L"Dentro"), T(L"Fora", L"Outside", L"Fuera")}, NotchWeekMode(), kAiWeek0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar o restante em vez do usado", L"Show what's left instead of used", L"Mostrar lo restante en lugar de lo usado"), T(L"O anel continua enchendo pelo uso", L"The ring still fills by usage", L"El anillo sigue llenándose por el uso")); rtoggle(kAiShowLeft, r, ReadDword(L"AiShowLeft", 0) != 0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite de atenção", L"Warning threshold", L"Límite de atención"), T(L"A partir daqui o anel fica amarelo", L"From here the ring turns yellow", L"Desde aquí el anillo se pone amarillo")); rstep(r, kAiWarnMinus, kAiWarnPlus, std::to_wstring(NotchWarn()) + L"%"); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite crítico", L"Critical threshold", L"Límite crítico"), T(L"A partir daqui o anel fica vermelho", L"From here the ring turns red", L"Desde aquí el anillo se pone rojo")); rstep(r, kAiCritMinus, kAiCritPlus, std::to_wstring(NotchCrit()) + L"%"); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cores dos limites", L"Threshold colors", L"Colores de los límites"), T(L"75% e 90%", L"75% and 90%", L"75% y 90%")); rpill(r, kAiLimReset, T(L"Restaurar padrões", L"Restore defaults", L"Restaurar valores"), 170 * s); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Recolher em apps de tela cheia", L"Hide in full-screen apps", L"Ocultar en apps a pantalla completa"), T(L"Vídeos, jogos e apresentações", L"Videos, games and presentations", L"Videos, juegos y presentaciones")); rtoggle(kAiHideFull, r, ReadDword(L"AiHideFull", 1) != 0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar quando um limite renovar", L"Notify when a limit renews", L"Avisar cuando un límite se renueve"), T(L"Um cartão perto do trilho, por 8 segundos", L"A card near the rail, for 8 seconds", L"Una tarjeta cerca del riel, por 8 segundos")); rtoggle(kAiNotify, r, ReadDword(L"AiResetNotify", 1) != 0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Som do aviso", L"Notification sound", L"Sonido del aviso"), nullptr); rtoggle(kAiSound, r, ReadDword(L"AiResetSound", 1) != 0); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Aviso de limite renovado", L"Limit renewed notice", L"Aviso de límite renovado"), T(L"Mostra o cartão como ele vai aparecer", L"Shows the card as it will appear", L"Muestra la tarjeta como aparecerá")); rpill(r, kAiPreview, T(L"Ver prévia", L"Preview", L"Ver vista previa"), 150 * s); }});
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { bool inst = ClaudeExe().empty();
-            rlabel(r, L"Claude Code", inst ? T(L"Necessário para ler o uso do Claude: instala e abre o login", L"Needed to read Claude usage: installs and opens sign-in", L"Necesario para leer el uso de Claude: instala y abre el inicio de sesión")
-                                            : T(L"Instalado. Entre de novo se o login vencer", L"Installed. Sign in again if the session expires", L"Instalado. Vuelve a iniciar sesión si vence"));
-            rpill(r, kAiInstall, inst ? T(L"Instalar e entrar", L"Install and sign in", L"Instalar y entrar") : T(L"Entrar", L"Sign in", L"Entrar"), 150 * s); }});
-    }
-    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de bateria", L"Battery widget", L"Widget de batería"), T(L"Bateria dos fones, mouses e teclados sem fio", L"Battery of wireless headphones, mice and keyboards", L"Batería de auriculares, ratones y teclados inalámbricos")); rtoggle(kTogBatW, r, WidgetOn(kWBat)); }});
-    if (WidgetOn(kWBat))
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"Ícones e porcentagens ao lado da bandeja, como o relógio", L"Icons and percentages next to the tray, like the clock", L"Íconos y porcentajes junto a la bandeja, como el reloj")); rtoggle(kTogBatDock, r, ReadDword(L"BatDocked", 0) != 0); }});
-    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de música", L"Music widget", L"Widget de música"), T(L"Mostra e controla o que está tocando no Spotify, YouTube e outros", L"Shows and controls what's playing on Spotify, YouTube and others", L"Muestra y controla lo que suena en Spotify, YouTube y otros")); rtoggle(kTogMusicW, r, WidgetOn(kWMusic)); }});
-    if (WidgetOn(kWMusic))
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"Só voltar, tocar/pausar e avançar, ao lado da bandeja", L"Just previous, play/pause and next, next to the tray", L"Solo anterior, reproducir/pausar y siguiente, junto a la bandeja")); rtoggle(kTogMusicDock, r, ReadDword(L"MusicDocked", 0) != 0); }});
-    if (WidgetOn(kWMusic) && !ReadDword(L"MusicDocked", 0))
-        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Uma linha: capa, música e os três botões", L"One line: cover, song and the three buttons", L"Una línea: portada, canción y los tres botones")); rtoggle(kTogMusicCompact, r, ReadDword(L"MusicCompact", 0) != 0); }});
-    drawSection(T(L"Monitor", L"Monitor", L"Monitor"), rows);
     } // !g_lite
 
     // OUTROS: OCR (também no Lite)
@@ -3903,6 +3848,88 @@ static void PaintSettings(HWND h) {
         drawSection(L"WallEngine", rows);
     }
 
+    // EXTRAS (Tempo e Monitor): no fim, antes de Sistema, para o essencial vir primeiro
+    if (!g_lite) {
+    // TEMPO: Relógio e Agenda; o resto em Avançado
+    rows = {
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Mini-relógio flutuante", L"Enable floating mini clock", L"Activar mini reloj flotante"), T(L"Mostra hora e data no fundo do Windows", L"Shows time and date on the Windows desktop", L"Muestra hora y fecha en el escritorio de Windows")); rtoggle(kClockOn, r, g_clock.time); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Agenda", L"Enable Agenda", L"Activar Agenda"), T(L"Mostra seus próximos compromissos", L"Shows your upcoming appointments", L"Muestra tus próximos compromisos")); rtoggle(kAgendaOn, r, g_clock.agendaOn); }},
+    };
+    {
+        std::vector<SRow> adv;
+        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho do relógio", L"Clock size", L"Tamaño del reloj"), nullptr); rseg(r, 200 * s, {L"100%", L"90%", L"70%"}, g_clock.scalePct == 90 ? 1 : g_clock.scalePct == 70 ? 2 : 0, kClk100); }});
+        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fonte do relógio", L"Clock font", L"Fuente del reloj"), T(L"Qualquer fonte instalada no Windows", L"Any font installed in Windows", L"Cualquier fuente instalada en Windows")); wchar_t b[96]; swprintf(b, 96, L"%ls · %lu px", g_clock.font.c_str(), g_clock.fontPx); rpill(r, kClockFont, b, 170 * s); }});
+        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"O relógio do Windows some enquanto estiver anexado", L"The Windows clock hides while attached", L"El reloj de Windows se oculta mientras esté anclado")); rtoggle(kClockDock, r, g_clock.docked); }});
+        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Roubo de tempo", L"Enable Time theft", L"Activar Robo de tiempo"), T(L"Caveira: conta quem te interrompeu", L"Skull: counts who interrupted you", L"Calavera: cuenta quién te interrumpió")); rtoggle(kTheftOn, r, g_clock.theftOn); }});
+        if (g_clock.theftOn)
+            adv.push_back({SH, 2, [&](D2D1_RECT_F r) { rlabel(r, T(L"Histórico", L"History", L"Historial"), T(L"Hoje e últimos 7 dias", L"Today and last 7 days", L"Hoy y últimos 7 días")); rpill(r, kTheftHist, T(L"Abrir", L"Open", L"Abrir"), 90 * s); }});
+        adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Foco · Pomodoro", L"Enable Focus · Pomodoro", L"Activar Enfoque · Pomodoro"), T(L"Foco e pausa por cores", L"Focus and break by color", L"Enfoque y pausa por colores")); rtoggle(kFocoOn, r, g_clock.pomoOn); }});
+        if (g_clock.pomoOn) {
+            adv.push_back({SH, 2, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tempos", L"Times", L"Tiempos"), T(L"Foco · pausa · pausa longa, em minutos", L"Focus · break · long break, in minutes", L"Enfoque · pausa · pausa larga, en minutos")); rseg(r, 270 * s, {L"25 · 5 · 15", L"50 · 10 · 20", L"15 · 3 · 10"}, (int)g_clock.pomoTimes, kPomoT0); }});
+            adv.push_back({SH, 2, [&](D2D1_RECT_F r) {
+                rlabel(r, T(L"Cores do Pomodoro", L"Pomodoro colors", L"Colores del Pomodoro"), T(L"Foco / pausa", L"Focus / break", L"Enfoque / pausa"));
+                D2D1_RECT_F box = rbox(r, 3 * 50 * s);
+                float cy = (box.top + box.bottom) / 2;
+                for (int i = 0; i < 3; ++i) {
+                    float px = box.left + i * 50 * s + 6 * s;
+                    D2D1_RECT_F all = D2D1::RectF(px - 4 * s, cy - 15 * s, px + 42 * s, cy + 15 * s);
+                    bool hh = hit(kPomoC0 + i, all), sel = (int)g_clock.pomoColors == i;
+                    p.Fill(D2D1::RectF(px, cy - 11 * s, px + 38 * s, cy + 11 * s), 11 * s, ui::Rgba(kPomoPairs[i][1]));
+                    p.Fill(D2D1::RectF(px, cy - 11 * s, px + 27 * s, cy + 11 * s), 11 * s, ui::Rgba(kPomoPairs[i][0]));
+                    p.Fill(D2D1::RectF(px + 19 * s, cy - 11 * s, px + 27 * s, cy + 11 * s), 0, ui::Rgba(kPomoPairs[i][1]));
+                    if (sel || hh) p.Stroke(all, 15 * s, sel ? th.text : th.text2, 1.4f * s);
+                }
+            }});
+        }
+        advanced(rows, kSecTime, std::move(adv));
+    }
+    drawSection(T(L"Tempo", L"Time", L"Tiempo"), rows);
+
+    // MONITOR: widgets flutuantes (disco, desempenho, uso de IA e bateria)
+    rows = {
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de disco", L"Disk widget", L"Widget de disco"), T(L"Espaço livre sempre visível na área de trabalho", L"Free space always visible on the desktop", L"Espacio libre siempre visible en el escritorio")); rtoggle(kTogDiskW, r, WidgetOn(kWDisk)); }},
+    };
+    if (WidgetOn(kWDisk)) {
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar com pouco espaço", L"Warn when space is low", L"Avisar con poco espacio"), T(L"Contorno de destaque quando o disco passa do limite", L"Highlighted outline when the disk crosses the limit", L"Contorno destacado cuando el disco pasa el límite")); rtoggle(kTogDiskWarn, r, ReadDword(L"DiskWarn", 1) != 0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite", L"Limit", L"Límite"), T(L"Espaço livre mínimo no disco", L"Minimum free space on the disk", L"Espacio libre mínimo en el disco")); rstep(r, kDiskLimMinus, kDiskLimPlus, std::to_wstring(ReadDword(L"DiskLimit", 10)) + L"%"); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Discos", L"Disks", L"Discos"), T(L"Quais aparecem no widget", L"Which ones the widget shows", L"Cuáles aparecen en el widget")); rseg(r, 250 * s, {T(L"Só o do Windows", L"Windows only", L"Solo el de Windows"), T(L"Todos", L"All", L"Todos")}, ReadDword(L"DiskAll", 0) ? 1 : 0, kDiskAll0); }});
+    }
+    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de desempenho", L"Performance widget", L"Widget de rendimiento"), T(L"Mostra se o PC está lento e o que está pesando", L"Shows whether your PC is slow and what's heavy", L"Muestra si el PC está lento y qué pesa")); rtoggle(kTogPerfW, r, WidgetOn(kWPerf)); }});
+    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de uso de IA", L"AI usage widget", L"Widget de uso de IA"), T(L"Limites do Claude e do ChatGPT, preso na borda da tela", L"Claude and ChatGPT limits, docked to the screen edge", L"Límites de Claude y ChatGPT, en el borde de la pantalla")); rtoggle(kTogAiW, r, WidgetOn(kWAi)); }});
+    if (WidgetOn(kWAi)) {
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Borda", L"Edge", L"Borde"), T(L"Ou arraste o widget até outra borda", L"Or drag the widget to another edge", L"O arrastra el widget a otro borde"));
+            int e = (int)min(3ul, (unsigned long)ReadDword(L"AiEdge", 0)); int sel = e == 1 ? 0 : e == 0 ? 1 : e; // ordem na tela: esquerda, direita, topo, base
+            rseg(r, 300 * s, {T(L"Esquerda", L"Left", L"Izquierda"), T(L"Direita", L"Right", L"Derecha"), T(L"Topo", L"Top", L"Arriba"), T(L"Base", L"Bottom", L"Abajo")}, sel, kAiEdge0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Posição", L"Position", L"Posición"), T(L"Volta o trilho para o meio da borda", L"Moves the rail back to the middle of the edge", L"Devuelve el riel al centro del borde")); rpill(r, kAiRecenter, T(L"Recentralizar", L"Recenter", L"Recentrar"), 150 * s); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Exibição", L"Display", L"Visualización"), T(L"Recolhido, o trilho vira uma faixa fina na borda", L"Collapsed, the rail becomes a thin strip on the edge", L"Recogido, el riel queda como una franja fina en el borde"));
+            rseg(r, 330 * s, {T(L"Sempre exibir", L"Always show", L"Mostrar siempre"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor"), T(L"Ocultar", L"Hide", L"Ocultar")}, NotchShowMode(), kAiShow0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Do trilho; o cartão continua no tamanho normal", L"Of the rail; the card keeps its normal size", L"Del riel; la tarjeta mantiene su tamaño normal"));
+            rseg(r, 270 * s, {T(L"Pequeno", L"Small", L"Pequeño"), T(L"Médio", L"Medium", L"Mediano"), T(L"Grande", L"Large", L"Grande")}, (int)min(2ul, (unsigned long)ReadDword(L"AiSize", 1)), kAiSize0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anel semanal", L"Weekly ring", L"Anillo semanal"), T(L"Um segundo anel, mais fino, com a cota da semana", L"A second, thinner ring with the weekly quota", L"Un segundo anillo, más fino, con la cuota semanal"));
+            rseg(r, 270 * s, {T(L"Desativado", L"Off", L"Desactivado"), T(L"Dentro", L"Inside", L"Dentro"), T(L"Fora", L"Outside", L"Fuera")}, NotchWeekMode(), kAiWeek0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar o restante em vez do usado", L"Show what's left instead of used", L"Mostrar lo restante en lugar de lo usado"), T(L"O anel continua enchendo pelo uso", L"The ring still fills by usage", L"El anillo sigue llenándose por el uso")); rtoggle(kAiShowLeft, r, ReadDword(L"AiShowLeft", 0) != 0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite de atenção", L"Warning threshold", L"Límite de atención"), T(L"A partir daqui o anel fica amarelo", L"From here the ring turns yellow", L"Desde aquí el anillo se pone amarillo")); rstep(r, kAiWarnMinus, kAiWarnPlus, std::to_wstring(NotchWarn()) + L"%"); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite crítico", L"Critical threshold", L"Límite crítico"), T(L"A partir daqui o anel fica vermelho", L"From here the ring turns red", L"Desde aquí el anillo se pone rojo")); rstep(r, kAiCritMinus, kAiCritPlus, std::to_wstring(NotchCrit()) + L"%"); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cores dos limites", L"Threshold colors", L"Colores de los límites"), T(L"75% e 90%", L"75% and 90%", L"75% y 90%")); rpill(r, kAiLimReset, T(L"Restaurar padrões", L"Restore defaults", L"Restaurar valores"), 170 * s); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Recolher em apps de tela cheia", L"Hide in full-screen apps", L"Ocultar en apps a pantalla completa"), T(L"Vídeos, jogos e apresentações", L"Videos, games and presentations", L"Videos, juegos y presentaciones")); rtoggle(kAiHideFull, r, ReadDword(L"AiHideFull", 1) != 0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar quando um limite renovar", L"Notify when a limit renews", L"Avisar cuando un límite se renueve"), T(L"Um cartão perto do trilho, por 8 segundos", L"A card near the rail, for 8 seconds", L"Una tarjeta cerca del riel, por 8 segundos")); rtoggle(kAiNotify, r, ReadDword(L"AiResetNotify", 1) != 0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Som do aviso", L"Notification sound", L"Sonido del aviso"), nullptr); rtoggle(kAiSound, r, ReadDword(L"AiResetSound", 1) != 0); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Aviso de limite renovado", L"Limit renewed notice", L"Aviso de límite renovado"), T(L"Mostra o cartão como ele vai aparecer", L"Shows the card as it will appear", L"Muestra la tarjeta como aparecerá")); rpill(r, kAiPreview, T(L"Ver prévia", L"Preview", L"Ver vista previa"), 150 * s); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { bool inst = ClaudeExe().empty();
+            rlabel(r, L"Claude Code", inst ? T(L"Necessário para ler o uso do Claude: instala e abre o login", L"Needed to read Claude usage: installs and opens sign-in", L"Necesario para leer el uso de Claude: instala y abre el inicio de sesión")
+                                            : T(L"Instalado. Entre de novo se o login vencer", L"Installed. Sign in again if the session expires", L"Instalado. Vuelve a iniciar sesión si vence"));
+            rpill(r, kAiInstall, inst ? T(L"Instalar e entrar", L"Install and sign in", L"Instalar y entrar") : T(L"Entrar", L"Sign in", L"Entrar"), 150 * s); }});
+    }
+    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de bateria", L"Battery widget", L"Widget de batería"), T(L"Bateria dos fones, mouses e teclados sem fio", L"Battery of wireless headphones, mice and keyboards", L"Batería de auriculares, ratones y teclados inalámbricos")); rtoggle(kTogBatW, r, WidgetOn(kWBat)); }});
+    if (WidgetOn(kWBat))
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"Ícones e porcentagens ao lado da bandeja, como o relógio", L"Icons and percentages next to the tray, like the clock", L"Íconos y porcentajes junto a la bandeja, como el reloj")); rtoggle(kTogBatDock, r, ReadDword(L"BatDocked", 0) != 0); }});
+    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de música", L"Music widget", L"Widget de música"), T(L"Mostra e controla o que está tocando no Spotify, YouTube e outros", L"Shows and controls what's playing on Spotify, YouTube and others", L"Muestra y controla lo que suena en Spotify, YouTube y otros")); rtoggle(kTogMusicW, r, WidgetOn(kWMusic)); }});
+    if (WidgetOn(kWMusic))
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"Só voltar, tocar/pausar e avançar, ao lado da bandeja", L"Just previous, play/pause and next, next to the tray", L"Solo anterior, reproducir/pausar y siguiente, junto a la bandeja")); rtoggle(kTogMusicDock, r, ReadDword(L"MusicDocked", 0) != 0); }});
+    if (WidgetOn(kWMusic) && !ReadDword(L"MusicDocked", 0))
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Uma linha: capa, música e os três botões", L"One line: cover, song and the three buttons", L"Una línea: portada, canción y los tres botones")); rtoggle(kTogMusicCompact, r, ReadDword(L"MusicCompact", 0) != 0); }});
+    drawSection(T(L"Monitor", L"Monitor", L"Monitor"), rows);
+    } // !g_lite (extras)
     // SISTEMA: só Avançado
     rows.clear();
     advanced(rows, kSecSys, {
@@ -4592,6 +4619,7 @@ static bool InstallFiles(int edition, const installui::Progress& progress, std::
         DWORD sz = 0;
         bool fresh = RegGetValueW(HKEY_CURRENT_USER, kUninstKey, L"DisplayVersion", RRF_RT_REG_SZ, nullptr, nullptr, &sz) != ERROR_SUCCESS;
         if (fresh && ReadDword(L"SettingsPreset", 0xFFFFFFFF) == 0xFFFFFFFF) WriteDword(L"SettingsPreset", 100);
+        if (fresh && ReadDword(L"SendReports", 0xFFFFFFFF) == 0xFFFFFFFF) WriteDword(L"SendReports", 2); // relatório de erro: perguntar no primeiro erro
     }
     WriteDword(L"Edition", (DWORD)edition); // antes do /autostart (menu Novo depende da edição)
     WriteDword(L"VectorConverterInstalled", vectors ? 1 : 0);

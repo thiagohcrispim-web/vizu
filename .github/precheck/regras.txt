@@ -305,3 +305,21 @@ arquivos: AiBattery.inc.h
 proibido: HidD_SetFeature|HidD_SetOutputReport|HidD_SetConfiguration
 motivo: o widget de bateria só pode LER os aparelhos. Os pedidos HID++ usam só funções de consulta (getFeature, bateria, nome); nunca grave relatórios de recurso ou de saída, que mudam a configuração do mouse/fone
 origem: v19.8.8 (bateria de receptores 2,4 GHz)
+
+id: readme-versao-solta
+arquivos: README.md
+proibido: \*\*Vizu \d+(\.\d+)+:\*\*
+motivo: o README dizia "Vizu 9.8" com a versão publicada 19.8.9. Não escreva a versão solta no texto; ela já aparece no link de download e no histórico, conferidos pelo release.py
+origem: v19.8.9
+
+id: aviso-falha-parcial
+arquivos: Vizu.cpp
+proibido: if \(r->outputs\.empty\(\)\) \{\s*std::wstring first
+motivo: o aviso de erro só aparecia quando nenhum arquivo era convertido; falha parcial (3 de 12) passava em silêncio. Qualquer erro avisa e o aviso fica até o clique
+origem: v19.8.9
+
+id: consentimento-relatorio
+arquivos: Diag.h
+proibido: RegDword\(L"SendReports", 1\) != 0
+motivo: SendReports = 2 significa "ainda não perguntado" (instalação nova) e não pode enviar. Consent() só é verdadeiro com 1
+origem: v19.8.9

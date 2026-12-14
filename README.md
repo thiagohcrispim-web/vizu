@@ -13,7 +13,7 @@ InDesign, CorelDRAW, Affinity, Sketch, fotos RAW e muito mais. Sem abrir nenhum 
 instalados. E, de quebra, junta no mesmo lugar as ferramentas que você usa o dia todo: converter, recortar, ler texto
 de imagens, traduzir, cronometrar o foco e organizar o seu dia.
 
-**Vizu 9.8:** escolha a edição no instalador (cerca de 2 MB):
+Escolha a edição no instalador (cerca de 2 MB):
 
 | Edição | O que tem |
 |---|---|
