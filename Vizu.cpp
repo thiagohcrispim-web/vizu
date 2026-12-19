@@ -2884,7 +2884,9 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kLive0, kLive1, kLive2, kEyeGrid0, kEyeGrid1, kEyeSizeMinus, kEyeSizePlus, // LiveWallpaper: Desligado / Into_the_Matrix / The_Eye
        // WallEngine (v19.8): WallClock e Calendário no fundo
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
-       kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen };
+       kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
+       // v20: barra lateral, busca, Teclado e confirmação de desinstalar
+       kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63 };
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
 
 
@@ -2946,6 +2948,19 @@ static bool g_setDown, g_setClosing;
 enum { kSetOpenKey = 0x40000 };
 static void CloseSettings();
 static int g_setPage; // 0 = Configurações, 1 = Sobre o programa, 2 = Agradecimentos
+// v20: 8 páginas na barra lateral (Geral, Visualizar, Converter, Relógio e Agenda, Widgets, Ferramentas, Wall Engine, Teclado)
+enum { kPgGeral, kPgVer, kPgConv, kPgRelogio, kPgWidgets, kPgFerr, kPgWall, kPgTeclado, kPgCount };
+static int g_setNav;                 // página aberta
+static bool g_navMini;               // barra lateral recolhida (só ícones)
+static std::wstring g_setQuery;      // texto da busca
+static bool g_searchFocus;           // o campo de busca recebe as teclas
+static double g_savedT = -1e9;       // quando o aviso "Salvo" caiu
+static std::wstring g_savedText;
+static bool g_confirmUninst;         // confirmação "Desinstalar o Vizu?"
+static double g_pageT0 = -1e9;       // troca de página: as linhas entram subindo
+static float g_lensFrom, g_lensTo; static double g_lensT0 = -1e9; // lente da seleção (mola)
+static std::vector<int> g_searchHitPage; // página de cada resultado da busca
+static void SetToast(const std::wstring& t) { g_savedText = t; g_savedT = ui::NowMs(); }
 static int g_capHot;  // capturando atalho: kHkOcr, kHkClean ou kHkRec (0 = não)
 static bool g_capFail; // o último atalho escolhido já era usado por outro programa
 static int g_capLast; // qual atalho falhou
@@ -3144,11 +3159,19 @@ static bool PickRgb(DWORD& c) {
     c = GetRValue(cc.rgbResult) << 16 | GetGValue(cc.rgbResult) << 8 | GetBValue(cc.rgbResult);
     return true;
 }
-static void SettingsAction(int id) {
+static void SettingsActionImpl(int id) {
+    if (g_searchFocus && id != kSearchBox) g_searchFocus = false; // clicar fora tira o foco da busca
     if (g_capHot && id != kHkOcr && id != kHkClean && id != kHkRec) CaptureHotkey(g_capHot); // clicar em outro lugar cancela a captura
     if (!g_lite && g_preset != kPresetCustom && PresetOption(id)) { g_preset = kPresetCustom; WriteDword(L"SettingsPreset", kPresetCustom); }
     switch (id) {
     case kPreset0: case kPreset1: case kPreset2: ApplyPreset(id - kPreset0); return;
+    // v20: navegação, busca, Teclado e confirmação de desinstalar
+    case kNavToggle: g_navMini = !g_navMini; g_searchFocus = false; return;
+    case kSearchBox: g_navMini = false; g_searchFocus = true; return;
+    case kKeysReset: // os três atalhos globais voltam ao padrão do Vizu
+        WriteDword(L"OcrHotkey", kOcrHotkeyDefault); WriteDword(L"CleanHotkey", 0); WriteDword(L"RecHotkey", kRecHotkeyDefault);
+        g_capFail = false; RegisterGlobalHotkeys(); SetToast(T(L"Atalhos restaurados", L"Shortcuts restored", L"Atajos restaurados")); return;
+    case kUninstNo: g_confirmUninst = false; return;
     case kTogChat: g_clock.chat = !g_clock.chat; WriteDword(L"ClockChat", g_clock.chat); ClockSync(); return;
     case kChatEdit: EditChatButton(g_settingsWnd); return;
     case kTogOcrBtn: g_clock.ocrBtn = !g_clock.ocrBtn; WriteDword(L"ClockOcr", g_clock.ocrBtn); ClockSync(); return;
@@ -3159,7 +3182,9 @@ static void SettingsAction(int id) {
     case kLinkAbout: case kLinkThanks: g_setPage = id == kLinkAbout ? 1 : 2; g_setScroll = 0; return;
     case kLinkTerms: g_setPage = 3; g_setScroll = 0; return;
     case kBack: g_setPage = 0; g_setScroll = 0; return;
-    case kBtnUninstall: { // o desinstalador pergunta antes e fecha o Vizu
+    case kBtnUninstall: g_confirmUninst = true; return; // v20: primeiro a confirmação em vidro
+    case kUninstYes: { // o desinstalador pergunta antes e fecha o Vizu
+        g_confirmUninst = false;
         wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
         DestroyWindow(g_settingsWnd);
         ShellExecuteW(nullptr, L"open", exe, L"/uninstall", nullptr, SW_SHOWNORMAL);
@@ -3188,8 +3213,10 @@ static void SettingsAction(int id) {
     case kBtnQuit: DestroyWindow(g_settingsWnd); PostMessage(g_wnd, WM_CLOSE, 0, 0); return;
     case kTogPicker: g_cfg.picker = !g_cfg.picker; break;
     case kNeon0: case kNeon1: case kNeon2: case kNeon3: case kNeon4: case kNeon5:
+        if (g_cfg.themeMode != ui::kThemeCrispy) { SetToast(T(L"Disponível no tema Crispy", L"Available in the Crispy theme", L"Disponible en el tema Crispy")); return; } // a escolha guardada continua
         g_cfg.neon = kNeonPresets[id - kNeon0]; ui::NeonColor() = g_cfg.neon; SaveConfig(); ApplyTheme(); return;
     case kNeonRgb: {
+        if (g_cfg.themeMode != ui::kThemeCrispy) { SetToast(T(L"Disponível no tema Crispy", L"Available in the Crispy theme", L"Disponible en el tema Crispy")); return; }
         static COLORREF custom[16];
         for (int i = 0; i < 6; ++i) custom[i] = RGB(kNeonPresets[i] >> 16, kNeonPresets[i] >> 8 & 255, kNeonPresets[i] & 255);
         CHOOSECOLORW cc = {sizeof(cc)};
@@ -3377,6 +3404,102 @@ static void SettingsAction(int id) {
     SaveConfig();
     UpdateHotkeys();
 }
+// Ações que só navegam ou abrem algo não mostram o aviso "Salvo".
+static bool SilentAction(int id) {
+    if ((id >= kNav0 && id <= kNav7) || (id >= kSearch0 && id <= kSearchLast) || (id >= kAdv0 && id <= kAdv5)) return true;
+    switch (id) {
+    case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kLinkAbout: case kLinkThanks: case kLinkTerms:
+    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kHkOcr: case kHkClean: case kHkRec: case kBtnFolder: case kBtnFolders:
+    case kBtnQuit: case kInspect: case kChatEdit: case kOcrLang: case kAiPreview: case kTheftHist: case kBtnUpdate: case kBtnLiteUpgrade: case kSte:
+    case kPrimao: case kAiInstall: case kUiFont: case kClockFont: case kWcFont: case kWcCol0: case kWcCol1: case kWcCol2: case kCalBox: case kCalNum:
+    case kNeonRgb: case kRainColorCustom: case kRainCustomChars: case kRingReset: case kAiRecenter: case kNeon0: case kNeon1: case kNeon2:
+    case kNeon3: case kNeon4: case kNeon5: return true;
+    default: return false;
+    }
+}
+static void SettingsAction(int id) {
+    if (id >= kSearch0 && id <= kSearchLast) { // resultado da busca: abre a página do ajuste
+        size_t i = (size_t)(id - kSearch0);
+        if (i < g_searchHitPage.size()) id = kNav0 + g_searchHitPage[i]; else return;
+    }
+    if (id >= kNav0 && id <= kNav7) { // troca de página
+        if (g_capHot) CaptureHotkey(g_capHot);
+        g_setNav = id - kNav0; g_setPage = 0; g_setScroll = 0; g_setQuery.clear(); g_searchFocus = false; g_pageT0 = ui::NowMs();
+        return;
+    }
+    bool neonCrispy = id >= kNeon0 && id <= kNeon5 && g_cfg.themeMode == ui::kThemeCrispy;
+    SettingsActionImpl(id);
+    if (neonCrispy) SetToast(T(L"Cor de destaque alterada", L"Accent color changed", L"Color de acento cambiado"));
+    else if (!SilentAction(id)) SetToast(T(L"Salvo", L"Saved", L"Guardado"));
+}
+
+// v20: nomes das páginas e índice da busca (título do ajuste, recurso pai e página)
+static const wchar_t* PageName(int pg) {
+    switch (pg) {
+    case kPgGeral: return T(L"Geral", L"General", L"General");
+    case kPgVer: return T(L"Visualizar", L"Preview", L"Visualizar");
+    case kPgConv: return T(L"Converter", L"Convert", L"Convertir");
+    case kPgRelogio: return T(L"Relógio e Agenda", L"Clock and Agenda", L"Reloj y Agenda");
+    case kPgWidgets: return L"Widgets";
+    case kPgFerr: return T(L"Ferramentas", L"Tools", L"Herramientas");
+    case kPgWall: return L"Wall Engine";
+    default: return T(L"Teclado", L"Keyboard", L"Teclado");
+    }
+}
+struct SIdx { int page; const wchar_t* title; const wchar_t* parent; };
+static std::vector<SIdx> SearchIndex() {
+    const wchar_t* atalho = T(L"Atalho", L"Shortcut", L"Atajo");
+    const wchar_t* limpeza = T(L"Ferramenta de Limpeza do PC", L"PC Cleanup tool", L"Herramienta de Limpieza del PC");
+    const wchar_t* ocr = T(L"Ler texto da tela - OCR", L"Read screen text - OCR", L"Leer texto de la pantalla - OCR");
+    const wchar_t* gravar = T(L"Gravar tela", L"Record screen", L"Grabar pantalla");
+    const wchar_t* botao = T(L"Crie seu Botão de Atalho Personalizado", L"Create your Custom Shortcut Button", L"Crea tu Botón de Atajo Personalizado");
+    return {
+        {kPgGeral, T(L"Tutorial", L"Tutorial", L"Tutorial"), nullptr},
+        {kPgGeral, T(L"Abrir com o Windows", L"Open with Windows", L"Abrir con Windows"), nullptr},
+        {kPgGeral, T(L"Pasta do programa", L"Program folder", L"Carpeta del programa"), nullptr},
+        {kPgGeral, T(L"Fechar o Vizu", L"Quit Vizu", L"Cerrar Vizu"), nullptr},
+        {kPgGeral, T(L"Desinstalar o Vizu", L"Uninstall Vizu", L"Desinstalar Vizu"), nullptr},
+        {kPgGeral, T(L"Tema", L"Theme", L"Tema"), nullptr},
+        {kPgGeral, T(L"Cor de destaque", L"Accent color", L"Color de acento"), nullptr},
+        {kPgGeral, T(L"Procurar atualizações", L"Check for updates", L"Buscar actualizaciones"), nullptr},
+        {kPgGeral, T(L"Sobre o programa", L"About", L"Acerca del programa"), nullptr},
+        {kPgGeral, T(L"Agradecimentos", L"Thanks", L"Agradecimientos"), nullptr},
+        {kPgGeral, T(L"Fonte da interface", L"Interface font", L"Fuente de la interfaz"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Ícone na área de notificação", L"Notification area icon", L"Icono en el área de notificación"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Idioma", L"Language", L"Idioma"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Atualizar automaticamente", L"Update automatically", L"Actualizar automáticamente"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Enviar relatórios de erro anônimos", L"Send anonymous error reports", L"Enviar informes de error anónimos"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Inspeção do Vizu", L"Vizu inspection", L"Inspección de Vizu"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Resetar atalhos do menu radial", L"Reset radial menu shortcuts", L"Restablecer accesos del menú radial"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgGeral, T(L"Termos de uso e privacidade", L"Terms of use and privacy", L"Términos de uso y privacidad"), T(L"Sistema", L"System", L"Sistema")},
+        {kPgVer, T(L"Pré-visualizar com Espaço", L"Preview with Space", L"Vista previa con Espacio"), nullptr},
+        {kPgVer, T(L"Conta-gotas", L"Color picker", L"Cuentagotas"), nullptr},
+        {kPgConv, T(L"Conversão rápida", L"Quick conversion", L"Conversión rápida"), T(L"Alt", L"Alt", L"Alt")},
+        {kPgConv, T(L"Qualidade do JPG e do WEBP", L"JPG and WEBP quality", L"Calidad de JPG y WEBP"), T(L"Conversão rápida", L"Quick conversion", L"Conversión rápida")},
+        {kPgRelogio, T(L"Mini-relógio", L"Mini clock", L"Mini reloj"), nullptr},
+        {kPgRelogio, T(L"Agenda", L"Agenda", L"Agenda"), nullptr},
+        {kPgRelogio, T(L"Foco (Pomodoro)", L"Focus (Pomodoro)", L"Foco (Pomodoro)"), nullptr},
+        {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr},
+        {kPgWidgets, T(L"Desempenho", L"Performance", L"Rendimiento"), nullptr},
+        {kPgWidgets, T(L"Uso de IA", L"AI usage", L"Uso de IA"), nullptr},
+        {kPgWidgets, T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios"), nullptr},
+        {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios")},
+        {kPgWidgets, T(L"Música", L"Music", L"Música"), nullptr},
+        {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Música", L"Music", L"Música")},
+        {kPgFerr, limpeza, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), limpeza}, {kPgFerr, atalho, limpeza},
+        {kPgFerr, ocr, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), ocr}, {kPgFerr, atalho, ocr},
+        {kPgFerr, gravar, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), gravar}, {kPgFerr, atalho, gravar},
+        {kPgFerr, botao, nullptr}, {kPgFerr, T(L"Endereço", L"Address", L"Dirección"), botao},
+        {kPgWall, T(L"Wallpaper animado", L"Animated wallpaper", L"Fondo animado"), nullptr},
+        {kPgWall, L"Into_the_Matrix", T(L"Wallpaper animado", L"Animated wallpaper", L"Fondo animado")},
+        {kPgWall, L"The_Eye", T(L"Wallpaper animado", L"Animated wallpaper", L"Fondo animado")},
+        {kPgWall, L"WallClock", nullptr},
+        {kPgWall, T(L"Modo vidro", L"Glass mode", L"Modo vidrio"), L"WallClock"},
+        {kPgWall, T(L"Calendário no fundo", L"Calendar on the background", L"Calendario en el fondo"), nullptr},
+        {kPgTeclado, T(L"Todos os atalhos", L"All shortcuts", L"Todos los atajos"), nullptr},
+        {kPgTeclado, T(L"Restaurar atalhos", L"Restore shortcuts", L"Restaurar atajos"), nullptr},
+    };
+}
 
 static void PaintSettings(HWND h) {
     g_setSurf.hwnd = h;
@@ -3404,57 +3527,155 @@ static void PaintSettings(HWND h) {
     auto hit = [&](int id, D2D1_RECT_F r) { if (r.top < clipTop) return false; g_setHits.push_back({id, r}); return g_setHot == id; };
     D2D1_COLOR_F dim = th.text2; dim.a *= 0.55f; // lado inativo do OFF/ON, rótulos discretos
 
-    // Coluna fixa à esquerda com o nome da seção; as linhas vão até a borda direita (protótipo Config.dc.html).
-    const float pad = 32 * s, colW = 150 * s, colGap = 24 * s;
-    const float x0 = pad, rx = pad + colW + colGap, rw = sz.width - pad - rx;
-
-    // ---------- cabeçalho fixo: Vizu. + Configurações · Aplicar presets · versão · fechar ----------
-    ui::Brand(rt, th, x0, 26 * s, 24 * s);
-    p.Text(T(L"Configurações", L"Settings", L"Configuración"), D2D1::RectF(x0, 52 * s, x0 + colW, 72 * s), 12, th.text2);
-    D2D1_RECT_F close = D2D1::RectF(sz.width - pad - 32 * s, 28 * s, sz.width - pad, 60 * s);
-    p.CircleButton(close, L"\xE711", hit(kBtnClose, close), kBtnClose, th.neon); // X (Feather "x"); o caractere sem escape se perdia ao salvar // no Crispy: X laranja com contorno e neon
-    {
-        std::wstring ver = (g_lite ? L"Lite · v " : L"v ") + ShortVersion();
-        float vw = p.Measure(ver, 12) + 44 * s;
-        D2D1_RECT_F vp = D2D1::RectF(close.left - 16 * s - vw, 29 * s, close.left - 16 * s, 59 * s);
-        p.Fill(vp, p.tk.r_control, th.track); // pílula desabilitada: só informa
-        p.Text(ver, vp, 12, th.text2, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
-        if (!g_lite) {
-            const wchar_t* lab = T(L"Presets", L"Presets", L"Presets");
-            float lw = p.Measure(lab, 12, DWRITE_FONT_WEIGHT_MEDIUM);
-            float lx = th.neon ? x0 + colW + colGap - 16 * s : rx; // Crispy: alinhado com o início dos cartões
-            p.Text(lab, D2D1::RectF(lx, 28 * s, lx + lw + 4 * s, 60 * s), 12, th.text, DWRITE_FONT_WEIGHT_MEDIUM);
-            float segL = lx + lw + 20 * s, segR = min(segL + 330 * s, vp.left - 20 * s);
-            std::wstring names[3] = {L"Minimal", L"Design", L"Custom"};
-            D2D1_RECT_F seg = D2D1::RectF(segL, 27 * s, segR, 61 * s), parts[3];
-            int hot = g_setHot >= kPreset0 && g_setHot <= kPreset2 ? g_setHot - kPreset0 : -1;
-            p.Segmented(seg, names, 3, g_preset, hot, parts, kPreset0);
-            for (int i = 0; i < 3; ++i) hit(kPreset0 + i, parts[i]);
-            if (g_preset == kPresetCustom)
-                p.Text(T(L"Ajustado à mão: muda sozinho para Custom quando você mexe em algo.", L"Set by hand: switches to Custom by itself when you change something.",
-                         L"Ajustado a mano: cambia solo a Custom cuando tocas algo."), D2D1::RectF(segL, 64 * s, vp.right, 82 * s), 10.5f, th.text2);
+    // ---------- v20: barra lateral de vidro + coluna central de até 700 px ----------
+    const bool crispy = g_cfg.themeMode == ui::kThemeCrispy;
+    const D2D1_COLOR_F acc = th.accent;
+    if (th.neon) { // grade de 56 px que some a partir do topo
+        float gs = 56 * s;
+        for (float gx = 0; gx < sz.width; gx += gs) for (float gy = 0; gy < sz.height * 0.6f; gy += gs) {
+            float fade = 1 - gy / (sz.height * 0.6f);
+            p.Fill(D2D1::RectF(gx, gy, gx + 1, gy + gs), 0, ui::Rgba(0xFFFFFF, 0.045f * fade));
+            p.Fill(D2D1::RectF(gx, gy, gx + gs, gy + 1), 0, ui::Rgba(0xFFFFFF, 0.045f * fade));
         }
     }
+    const float navW = g_setAnim.Get(0x50000, g_navMini ? 92.0f : 272.0f, 550, true, true) * s;
+    const float mini = (272 * s - navW) / (180 * s); // 0 aberta .. 1 recolhida
+    const D2D1_RECT_F side = D2D1::RectF(12 * s, 12 * s, 12 * s + navW, sz.height - 12 * s);
+    const float cl = side.right, colW = min(700 * s, sz.width - cl - 112 * s);
+    const float pad = 32 * s, x0 = cl + (sz.width - cl - colW) / 2, colGap = 0, colW0 = colW;
+    const float rx = x0 + 16 * s, rw = colW - 32 * s;
+    (void)colGap; (void)colW0;
 
-    // ---------- conteúdo rolável ----------
-    float top = 100 * s;
-    D2D1_RECT_F view = D2D1::RectF(0, top, sz.width, sz.height);
+    auto glassBox = [&](D2D1_RECT_F r, float rad, float a = 0.05f) { // vidro: branco a 5%, brilho no topo e borda interna
+        p.Fill(r, rad, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, a));
+        p.Stroke(r, rad, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.10f), 1 * s);
+        p.Fill(D2D1::RectF(r.left + rad, r.top, r.right - rad, r.top + 1 * s), 0, ui::Rgba(0xFFFFFF, th.dark ? 0.28f : 0.6f));
+    };
+    // ---------- barra lateral ----------
+    {
+        glassBox(side, 28 * s, 0.04f);
+        float ix = side.left + 14 * s, iw = navW - 28 * s, yy = side.top + 28 * s;
+        // logo
+        if (mini < 0.5f) {
+            ui::Brand(rt, th, ix + 10 * s, yy + 3 * s, 26 * s);
+            std::wstring v = L"v" + std::wstring(upd::kVersion).substr(0, std::wstring(upd::kVersion).find(L'.'));
+            D2D1_RECT_F vb = D2D1::RectF(side.right - 14 * s - 44 * s, yy + 6 * s, side.right - 14 * s, yy + 26 * s);
+            p.Stroke(vb, 10 * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.14f), 1 * s);
+            p.Text(v, vb, 11, th.text2, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+        } else {
+            D2D1_RECT_F lb = D2D1::RectF((side.left + side.right) / 2 - 16 * s, yy, (side.left + side.right) / 2 + 16 * s, yy + 32 * s);
+            p.Fill(lb, 9 * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.08f));
+            p.Text(L"V", lb, 17, th.text, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        yy += 32 * s + 24 * s;
+        // busca
+        static const char* kSearchIco = "M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0M21 21l-4.35-4.35";
+        D2D1_RECT_F sb = mini < 0.5f ? D2D1::RectF(ix, yy, ix + iw, yy + 42 * s)
+                                    : D2D1::RectF((side.left + side.right) / 2 - 23 * s, yy, (side.left + side.right) / 2 + 23 * s, yy + 46 * s);
+        bool sh = hit(kSearchBox, sb);
+        glassBox(sb, 14 * s, sh || g_searchFocus ? 0.09f : 0.055f);
+        if (g_searchFocus) p.Stroke(sb, 14 * s, th.text, 2 * s); // foco visível
+        if (mini < 0.5f) {
+            p.Feather(kSearchIco, D2D1::RectF(sb.left + 8 * s, sb.top, sb.left + 30 * s, sb.bottom), 15 * s, th.text2);
+            D2D1_RECT_F tr = D2D1::RectF(sb.left + 36 * s, sb.top, sb.right - 10 * s, sb.bottom);
+            if (g_setQuery.empty()) p.Text(T(L"Buscar ajuste", L"Search settings", L"Buscar ajuste"), tr, 14, th.text2);
+            else p.Text(g_setQuery, tr, 14, th.text);
+            if (g_searchFocus) { float cx = tr.left + (g_setQuery.empty() ? 0 : p.Measure(g_setQuery, 14)) + 1 * s;
+                p.Fill(D2D1::RectF(cx, sb.top + 12 * s, cx + 1.5f * s, sb.bottom - 12 * s), 0, th.text); }
+        } else p.Feather(kSearchIco, sb, 16 * s, th.text2);
+        yy = sb.bottom + 24 * s;
+        // itens + lente
+        static const char* kIco[kPgCount] = {
+            "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
+            "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
+            "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3",
+            "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2",
+            "M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",
+            "M13 2L3 14h9l-1 8 10-12h-9l1-8z",
+            "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4",
+            "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"};
+        const wchar_t* kName[kPgCount] = {T(L"Geral", L"General", L"General"), T(L"Visualizar", L"Preview", L"Visualizar"), T(L"Converter", L"Convert", L"Convertir"),
+            T(L"Relógio e Agenda", L"Clock and Agenda", L"Reloj y Agenda"), L"Widgets", T(L"Ferramentas", L"Tools", L"Herramientas"), L"Wall Engine", T(L"Teclado", L"Keyboard", L"Teclado")};
+        // lente: mola cubic-bezier(.34,1.56,.64,1), 0,6 s (passa um pouco do alvo e volta)
+        auto lensAt = [&]() {
+            float lk = g_setAnim.reduced ? 1.0f : min(1.0f, (float)((g_setAnim.now - g_lensT0) / 600));
+            float back = 1 + 2.56f * powf(lk - 1, 3) + 1.56f * powf(lk - 1, 2);
+            return g_lensFrom + (g_lensTo - g_lensFrom) * back;
+        };
+        float lensTo = yy + g_setNav * 50 * s;
+        if (g_lensT0 < -1e8) { g_lensFrom = g_lensTo = lensTo; g_lensT0 = g_setAnim.now - 1000; }
+        else if (lensTo != g_lensTo) { g_lensFrom = lensAt(); g_lensTo = lensTo; g_lensT0 = g_setAnim.now; }
+        if (!g_setAnim.reduced && g_setAnim.now - g_lensT0 < 600) g_setAnim.busy = true;
+        float ly = lensAt();
+        if (g_setQuery.empty()) {
+            D2D1_RECT_F lens = mini < 0.5f ? D2D1::RectF(ix, ly, ix + iw, ly + 46 * s)
+                                          : D2D1::RectF((side.left + side.right) / 2 - 23 * s, ly, (side.left + side.right) / 2 + 23 * s, ly + 46 * s);
+            if (th.neon) p.Neon(lens, 16 * s, 0.6f);
+            p.Fill(lens, (mini < 0.5f ? 16 : 14) * s, acc);
+        }
+        for (int i = 0; i < kPgCount; ++i) {
+            float iy = yy + i * 50 * s;
+            D2D1_RECT_F it = mini < 0.5f ? D2D1::RectF(ix, iy, ix + iw, iy + 46 * s)
+                                        : D2D1::RectF((side.left + side.right) / 2 - 23 * s, iy, (side.left + side.right) / 2 + 23 * s, iy + 46 * s);
+            bool cur = g_setQuery.empty() && i == g_setNav, hh = hit(kNav0 + i, it);
+            if (hh && !cur) p.Fill(it, 16 * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.06f));
+            D2D1_COLOR_F fg = cur ? th.onAccent : th.text;
+            D2D1_RECT_F ib = mini < 0.5f ? D2D1::RectF(it.left + 10 * s, iy + 8 * s, it.left + 40 * s, iy + 38 * s)
+                                        : D2D1::RectF((it.left + it.right) / 2 - 15 * s, iy + 8 * s, (it.left + it.right) / 2 + 15 * s, iy + 38 * s);
+            p.Fill(ib, 10 * s, cur ? ui::Rgba(0x000000, 0.14f) : ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.07f));
+            p.Feather(kIco[i], ib, 17 * s, fg, 1.9f);
+            if (mini < 0.5f) p.Text(kName[i], D2D1::RectF(ib.right + 12 * s, it.top, it.right - 6 * s, it.bottom), 14, fg, cur ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+        }
+        // rodapé: ponto verde + "Tudo atualizado / by CrispyPixel"
+        D2D1_RECT_F ft = mini < 0.5f ? D2D1::RectF(ix, side.bottom - 18 * s - 58 * s, ix + iw, side.bottom - 18 * s)
+                                    : D2D1::RectF((side.left + side.right) / 2 - 23 * s, side.bottom - 18 * s - 46 * s, (side.left + side.right) / 2 + 23 * s, side.bottom - 18 * s);
+        glassBox(ft, 18 * s, 0.04f);
+        float dx = mini < 0.5f ? ft.left + 14 * s : (ft.left + ft.right) / 2 - 4 * s, dy = (ft.top + ft.bottom) / 2 - 4 * s;
+        p.Fill(D2D1::RectF(dx - 3 * s, dy - 3 * s, dx + 11 * s, dy + 11 * s), 7 * s, ui::Rgba(0x3DDC84, 0.25f));
+        p.Fill(D2D1::RectF(dx, dy, dx + 8 * s, dy + 8 * s), 4 * s, ui::Rgba(0x3DDC84));
+        if (mini < 0.5f) {
+            p.Text(T(L"Tudo atualizado", L"All up to date", L"Todo actualizado"), D2D1::RectF(dx + 18 * s, ft.top + 12 * s, ft.right, ft.top + 29 * s), 12, th.text2);
+            p.Text(L"by CrispyPixel", D2D1::RectF(dx + 18 * s, ft.top + 29 * s, ft.right, ft.top + 46 * s), 12, th.text2);
+        }
+        // recolher/expandir: botão redondo no meio da borda direita
+        D2D1_RECT_F cb = D2D1::RectF(side.right - 15 * s, (side.top + side.bottom) / 2 - 15 * s, side.right + 15 * s, (side.top + side.bottom) / 2 + 15 * s);
+        bool chh = hit(kNavToggle, cb);
+        p.Fill(cb, 15 * s, ui::Rgba(0x20232A, 0.92f));
+        p.Stroke(cb, 15 * s, ui::Rgba(0xFFFFFF, chh ? 0.3f : 0.14f), 1 * s);
+        D2D1_MATRIX_3X2_F old; rt->GetTransform(&old);
+        rt->SetTransform(D2D1::Matrix3x2F::Rotation(mini * 180, D2D1::Point2F((cb.left + cb.right) / 2, (cb.top + cb.bottom) / 2)) * old);
+        p.Feather("M15 18l-6-6 6-6", cb, 14 * s, ui::Rgba(0xFFFFFF), 2.4f);
+        rt->SetTransform(old);
+    }
+
+    // ---------- conteúdo rolável (rola por baixo da barra "Estilo de uso") ----------
+    const float top = 0;
+    D2D1_RECT_F view = D2D1::RectF(cl + 16 * s, top, sz.width, sz.height);
     rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_ALIASED);
-    clipTop = top;
-    float y = top + 8 * s - g_setScroll;
+    clipTop = 72 * s;
+    float y = 92 * s - g_setScroll;
 
     // Linhas: cada uma desenha a si mesma. level 0 = linha da seção; 1 = dentro do quadro recuado do Avançado; 2 = subitem dentro dele.
     struct SRow { float h; int level; std::function<void(D2D1_RECT_F)> draw; float k = 1; }; // k < 1: Avançado abrindo/fechando
     D2D1_COLOR_F subBg = th.classic ? ui::Rgba(0x23272E) : th.neon ? ui::Rgba(ui::NeonColor(), 0.06f) : th.dark ? ui::Rgba(0xFFFFFF, 0.04f) : ui::Rgba(0x000000, 0.035f);
     int secNo = 0;
+    bool feature = false; // v20: o próximo grupo é o destaque (Tutorial)
     auto drawSection = [&](const wchar_t* title, std::vector<SRow>& rows, bool titleDim = false) {
         ++secNo;
-        if (th.neon) { // Crispy: maiúsculas espaçadas a 80%, alinhado à esquerda
+        (void)titleDim;
+        // v20: entrada da página: o grupo sobe 16 px saindo do esmaecido, em cascata
+        float ek = g_setAnim.reduced ? 1.0f : max(0.0f, min(1.0f, (float)((g_setAnim.now - g_pageT0 - 80 - (secNo - 1) * 90) / 550)));
+        if (ek < 1) g_setAnim.busy = true;
+        ek = 1 - (1 - ek) * (1 - ek) * (1 - ek);
+        D2D1_MATRIX_3X2_F secOld; rt->GetTransform(&secOld);
+        rt->SetTransform(D2D1::Matrix3x2F::Translation(0, (1 - ek) * 16 * s) * secOld);
+        bool secLayer = ek < 0.999f;
+        if (secLayer) rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), ek), nullptr);
+        if (title && *title) { // rótulo do grupo: 12 px, caixa alta, espaçado
             std::wstring up = title; CharUpperBuffW(&up[0], (DWORD)up.size());
-            D2D1_COLOR_F c = th.text; c.a = 0.8f;
-            float tw = p.Measure(up, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD) + up.size() * 0.14f * 11.5f * s + 4 * s;
-            p.TextSpaced(up, D2D1::RectF(x0, y + 14 * s, x0 + min(tw, colW), y + 36 * s), 11.5f, c, DWRITE_FONT_WEIGHT_SEMI_BOLD, 0.14f);
-        } else p.Text(title, D2D1::RectF(x0, y + 14 * s, x0 + colW, y + 36 * s), 13, titleDim ? th.text2 : th.text, titleDim ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_MEDIUM);
+            p.TextSpaced(up, D2D1::RectF(x0 + 8 * s, y, x0 + colW, y + 18 * s), 12, th.text2, DWRITE_FONT_WEIGHT_MEDIUM, 0.18f);
+            y += 32 * s;
+        }
         size_t n = rows.size();
         std::vector<float> ys(n);
         float yy = y;
@@ -3462,8 +3683,17 @@ static void PaintSettings(HWND h) {
             ys[i] = yy; yy += rows[i].h * rows[i].k;
             if (rows[i].level && (i + 1 == n || !rows[i + 1].level)) yy += 10 * s * rows[i].k;
         }
-        if (th.neon && n) // Crispy: a seção inteira num cartão V2 (brilho atrás, degradê e luz do cursor)
-            p.Card(D2D1::RectF(rx - 16 * s, ys[0], rx + rw + 16 * s, yy + 4 * s), 16 * s, 0x1000 + secNo);
+        if (n) { // v20: cartão de vidro, raio 26
+            D2D1_RECT_F card = D2D1::RectF(rx - 16 * s, ys[0], rx + rw + 16 * s, yy + 4 * s);
+            if (feature) { // destaque: degradê do accent a 22% e borda a 40%
+                if (th.neon) p.Neon(card, 26 * s, 0.5f);
+                p.Fill(card, 26 * s, ui::Rgba(0x000000, 0.0f));
+                D2D1_COLOR_F a1 = acc; a1.a = 0.22f; p.Fill(card, 26 * s, a1);
+                D2D1_COLOR_F a2 = acc; a2.a = 0.40f; p.Stroke(card, 26 * s, a2, 1 * s);
+            } else if (th.neon) p.Card(card, 26 * s, 0x1000 + secNo);
+            else glassBox(card, 26 * s);
+        }
+        feature = false;
         for (size_t i = 0; i < n; ++i) { // quadro recuado: um bloco por sequência de linhas do Avançado
             if (!rows[i].level || (i && rows[i - 1].level)) continue;
             size_t j = i; while (j < n && rows[j].level) ++j;
@@ -3489,7 +3719,9 @@ static void PaintSettings(HWND h) {
                 rt->PopLayer(); rt->PopAxisAlignedClip();
             } else rows[i].draw(D2D1::RectF(l, ys[i], r, ys[i] + rows[i].h));
         }
-        y = max(yy, y + 50 * s) + 34 * s; // mais respiro entre as seções
+        y = max(yy, y + 50 * s) + 44 * s; // 44 px entre grupos
+        if (secLayer) rt->PopLayer();
+        rt->SetTransform(secOld);
     };
     // Título da linha; a tecla citada (ALT, BARRA DE ESPAÇO) sai em negrito na cor de destaque do tema.
     auto rtitle = [&](const wchar_t* t, D2D1_RECT_F tr) {
@@ -3587,6 +3819,18 @@ static void PaintSettings(HWND h) {
             rghost(r, id, cap ? T(L"Aperte o atalho…", L"Press the shortcut…", L"Pulsa el atajo…") : T(L"Definir", L"Set", L"Definir"), cap ? 150 * s : 96 * s, cap);
         }};
     };
+    // v20: topo da página: "01 — 08", título grande e descrição
+    auto pageHeader = [&](const wchar_t* eyebrow, const wchar_t* title, const wchar_t* desc) {
+        float ek = g_setAnim.reduced ? 1.0f : max(0.0f, min(1.0f, (float)((g_setAnim.now - g_pageT0) / 700)));
+        if (ek < 1) g_setAnim.busy = true;
+        D2D1_COLOR_F c2 = th.text2; c2.a *= ek; D2D1_COLOR_F c1 = th.text; c1.a *= ek;
+        p.TextSpaced(eyebrow, D2D1::RectF(x0, y, x0 + colW, y + 18 * s), 12, c2, DWRITE_FONT_WEIGHT_MEDIUM, 0.18f);
+        y += 30 * s;
+        p.Text(title, D2D1::RectF(x0 - 2 * s, y, x0 + colW, y + 60 * s), 48, c1, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        y += 66 * s;
+        if (desc) { float ph = p.Paragraph(desc, x0, y, min(640 * s, colW), 16, c2); y += ph; }
+        y += 44 * s;
+    };
     std::vector<SRow> rows;
 
     if (g_setPage) { // ---------- Sobre o programa / Agradecimentos: fora do corpo da página ----------
@@ -3596,7 +3840,7 @@ static void PaintSettings(HWND h) {
         const wchar_t* title = g_setPage == 1 ? T(L"Sobre o programa", L"About", L"Acerca del programa") : g_setPage == 3 ? T(L"Termos de uso e privacidade", L"Terms of use and privacy", L"Términos de uso y privacidad") : T(L"Agradecimentos", L"Thanks", L"Agradecimientos");
         p.Text(title, D2D1::RectF(x0, y, sz.width - pad, y + 28 * s), 18, th.text, DWRITE_FONT_WEIGHT_MEDIUM);
         y += 44 * s;
-        float tw = sz.width - 2 * pad;
+        float tw = colW; (void)pad;
         if (g_setPage == 1 || g_setPage == 3) {
             const wchar_t* aboutText = g_setPage == 3 ? T(kTerms, kTermsEn, kTermsEn) : T(kAbout, kAboutEn, kAboutEs);
             float ph = p.Paragraph(aboutText, x0 + 20 * s, y + 18 * s, tw - 40 * s, 12.5f, th.text2, false);
@@ -3623,21 +3867,76 @@ static void PaintSettings(HWND h) {
             float h3 = p.Paragraph(line3, tx, ty + 2 * lh + 6 * s, tw, 12, softer);
             y = ty + 2 * lh + 6 * s + h3 + 26 * s;
         }
+    } else if (!g_setQuery.empty()) { // ---------- busca: procura em todas as páginas ----------
+        pageHeader(T(L"BUSCA", L"SEARCH", L"BÚSQUEDA"), T(L"Resultados", L"Results", L"Resultados"), nullptr);
+        std::wstring q = g_setQuery; CharLowerBuffW(&q[0], (DWORD)q.size());
+        g_searchHitPage.clear();
+        static std::vector<std::wstring> crumbs, titles; crumbs.clear(); titles.clear();
+        for (const SIdx& e : SearchIndex()) {
+            std::wstring hay = std::wstring(e.title) + L" " + (e.parent ? e.parent : L"") + L" " + PageName(e.page);
+            CharLowerBuffW(&hay[0], (DWORD)hay.size());
+            if (hay.find(q) == std::wstring::npos || g_searchHitPage.size() > 63) continue;
+            g_searchHitPage.push_back(e.page);
+            crumbs.push_back(std::wstring(PageName(e.page)) + (e.parent ? std::wstring(L" \x203A ") + e.parent : L""));
+            titles.push_back(e.title);
+        }
+        wchar_t cnt[80]; swprintf(cnt, 80, T(L"%d ajuste(s) encontrados", L"%d setting(s) found", L"%d ajuste(s) encontrados"), (int)titles.size());
+        p.Text(cnt, D2D1::RectF(x0, y - 30 * s, x0 + colW, y - 8 * s), 16, th.text2);
+        rows.clear();
+        for (size_t i = 0; i < titles.size(); ++i)
+            rows.push_back({RH, 0, [&, i](D2D1_RECT_F r) { rlabel(r, titles[i].c_str(), crumbs[i].c_str()); rpill(r, kSearch0 + (int)i, T(L"Abrir", L"Open", L"Abrir"), 90 * s); }});
+        if (rows.empty()) { std::wstring none = std::wstring(T(L"Nenhum ajuste encontrado para \u201C", L"No setting found for \u201C", L"Ningún ajuste encontrado para \u201C")) + g_setQuery + L"\u201D.";
+            p.Text(none, D2D1::RectF(x0, y, x0 + colW, y + 24 * s), 14, th.text2); y += 40 * s; }
+        else drawSection(L"", rows);
     } else {
-
-    // VER (antes dele, o tutorial)
-    if (!g_lite) {
-        rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tutorial", L"Tutorial", L"Tutorial"), T(L"Clique para ver o tutorial de como usar o Vizu", L"Click to see the tutorial on how to use Vizu", L"Haz clic para ver el tutorial de cómo usar Vizu")); rpill(r, kTutOpen, T(L"Ver tutorial", L"See tutorial", L"Ver tutorial"), 130 * s); }}};
-        drawSection(T(L"Introdução", L"Introduction", L"Introducción"), rows);
+    const int pg = g_setNav;
+    {
+        const wchar_t* desc[kPgCount] = {
+            T(L"Como o Vizu começa, como ele se parece e quem ele é.", L"How Vizu starts, how it looks and who it is.", L"Cómo empieza Vizu, cómo se ve y quién es."),
+            T(L"Veja qualquer arquivo sem abrir o programa.", L"See any file without opening the program.", L"Mira cualquier archivo sin abrir el programa."),
+            T(L"Troque o formato de um arquivo em um gesto.", L"Change a file's format in one gesture.", L"Cambia el formato de un archivo en un gesto."),
+            T(L"Hora e compromissos sempre à mão.", L"Time and appointments always at hand.", L"Hora y citas siempre a mano."),
+            T(L"Informações sempre à vista.", L"Information always in sight.", L"Información siempre a la vista."),
+            T(L"Atalhos para o trabalho do dia a dia.", L"Shortcuts for everyday work.", L"Atajos para el trabajo diario."),
+            T(L"Wallpaper animado, relógio e calendário no fundo da sua área de trabalho.", L"Animated wallpaper, clock and calendar on your desktop background.", L"Fondo animado, reloj y calendario en el fondo de tu escritorio."),
+            T(L"Todos os atalhos em um só lugar. Clique e aperte as teclas.", L"All shortcuts in one place. Click and press the keys.", L"Todos los atajos en un solo lugar. Haz clic y pulsa las teclas.")};
+        wchar_t eb[16]; swprintf(eb, 16, L"0%d \x2014 0%d", pg + 1, (int)kPgCount);
+        pageHeader(eb, PageName(pg), desc[pg]);
     }
+    int secBefore = secNo;
+
+    // GERAL (1): destaque Tutorial e Início
+    if (pg == kPgGeral) {
+    if (!g_lite) {
+        rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tutorial", L"Tutorial", L"Tutorial"), T(L"Veja em 1 minuto o que o Vizu faz.", L"See in 1 minute what Vizu does.", L"Mira en 1 minuto lo que hace Vizu."));
+            D2D1_RECT_F b = rbox(r, 130 * s, 38); bool hh = hit(kTutOpen, b); // botão primary: accent, texto preto
+            if (th.neon) p.Neon(b, 19 * s, hh ? 1.0f : 0.6f);
+            p.Fill(b, 19 * s, acc); p.Text(T(L"Ver tutorial", L"See tutorial", L"Ver tutorial"), b, 13, th.onAccent, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER); }}};
+        feature = true;
+        drawSection(L"", rows);
+    }
+    rows = {
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir com o Windows", L"Open with Windows", L"Abrir con Windows"), T(L"O Vizu fica pronto quando o PC liga.", L"Vizu is ready when the PC starts.", L"Vizu queda listo cuando el PC enciende.")); rtoggle(kTogAuto, r, AutostartEnabled()); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Pasta do programa", L"Program folder", L"Carpeta del programa"), nullptr); rpill(r, kBtnFolder, T(L"Abrir", L"Open", L"Abrir"), 90 * s); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fechar o Vizu", L"Quit Vizu", L"Cerrar Vizu"), T(L"Para tudo até você abrir de novo.", L"Stops everything until you open it again.", L"Detiene todo hasta que lo abras de nuevo.")); rpill(r, kBtnQuit, T(L"Fechar", L"Quit", L"Cerrar"), 90 * s); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Desinstalar o Vizu", L"Uninstall Vizu", L"Desinstalar Vizu"), T(L"Remove o programa e seus ajustes.", L"Removes the program and its settings.", L"Elimina el programa y sus ajustes."));
+            D2D1_RECT_F b = rbox(r, 130 * s, 38); bool hh = hit(kBtnUninstall, b); // perigo: coral
+            p.Fill(b, 19 * s, ui::Rgba(0xFF6B5E, hh ? 0.26f : 0.16f)); p.Stroke(b, 19 * s, ui::Rgba(0xFF6B5E, 0.4f), 1 * s);
+            p.Text(T(L"Desinstalar\x2026", L"Uninstall\x2026", L"Desinstalar\x2026"), b, 13, ui::Rgba(0xFF8A80), DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER); }},
+    };
+    drawSection(T(L"Início", L"Startup", L"Inicio"), rows);
+    } // Geral (1)
+
+    if (pg == kPgVer) { // VISUALIZAR
     rows = {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Visualizar pressionando a BARRA DE ESPAÇO", L"Preview by pressing the SPACE BAR", L"Ver pulsando la BARRA ESPACIADORA"), T(L"Selecione um arquivo e aperte Espaço", L"Select a file and press Space", L"Selecciona un archivo y pulsa Espacio")); rtoggle(kTogSpace, r, g_cfg.space); }},
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Conta-gotas", L"Enable color picker", L"Activar cuentagotas"), T(L"HEX, CMYK e PANTONE sugeridos; clique copia o HEX", L"HEX, CMYK and suggested PANTONE; click copies the HEX", L"HEX, CMYK y PANTONE sugeridos; clic copia el HEX")); rtoggle(kTogPicker, r, g_cfg.picker); }},
     };
-    drawSection(T(L"Ver", L"View", L"Ver"), rows);
+    drawSection(L"", rows);
+    } // Visualizar
 
     if (!g_lite) { // Lite: VER, OUTROS (OCR) e SISTEMA
-    // CONVERTER
+    if (pg == kPgConv) { // CONVERTER
     rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Pressione ALT para converter o arquivo", L"Press ALT to convert the file", L"Pulsa ALT para convertir el archivo"), T(L"Roda do mouse ou clique no centro troca de lado", L"Mouse wheel or center click flips sides", L"Rueda del ratón o clic al centro cambia de lado")); rtoggle(kTogAlt, r, g_cfg.alt); }}};
     {
         std::vector<SRow> adv = {
@@ -3650,9 +3949,10 @@ static void PaintSettings(HWND h) {
         if (vec::Available()) adv.insert(adv.begin() + 3, {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Texto em SVG e EPS", L"Text in SVG and EPS", L"Texto en SVG y EPS"), T(L"Texto editável ou convertido em curvas", L"Editable text or converted to outlines", L"Texto editable o convertido en curvas")); rseg(r, 240 * s, {T(L"Editável", L"Editable", L"Editable"), T(L"Em curvas", L"As paths", L"En curvas")}, g_cfg.vectorTextPaths ? 1 : 0, kVecText); }});
         advanced(rows, kSecConv, std::move(adv));
     }
-    drawSection(T(L"Converter", L"Convert", L"Convertir"), rows);
+    drawSection(L"", rows);
+    } // Converter
 
-    // TEMPO: Relógio e Agenda; o resto em Avançado
+    if (pg == kPgRelogio) { // RELÓGIO E AGENDA (antes "Tempo"); o resto em Avançado
     rows = {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Mini-relógio flutuante", L"Enable floating mini clock", L"Activar mini reloj flotante"), T(L"Mostra hora e data no fundo do Windows", L"Shows time and date on the Windows desktop", L"Muestra hora y fecha en el escritorio de Windows")); rtoggle(kClockOn, r, g_clock.time); }},
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Agenda", L"Enable Agenda", L"Activar Agenda"), T(L"Mostra seus próximos compromissos", L"Shows your upcoming appointments", L"Muestra tus próximos compromisos")); rtoggle(kAgendaOn, r, g_clock.agendaOn); }},
@@ -3685,9 +3985,10 @@ static void PaintSettings(HWND h) {
         }
         advanced(rows, kSecTime, std::move(adv));
     }
-    drawSection(T(L"Tempo", L"Time", L"Tiempo"), rows);
+    drawSection(L"", rows);
+    } // Relógio e Agenda
 
-    // LIMPEZA
+    if (pg == kPgFerr) { // FERRAMENTAS (1): Limpeza do PC
     rows = {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir a Limpeza", L"Open Cleanup", L"Abrir Limpieza"), T(L"Também no botão direito do fundo da pasta e na bandeja", L"Also from a folder's background right-click and the tray", L"También con clic derecho en el fondo de la carpeta y en la bandeja")); rpill(r, kClOpen, T(L"Abrir", L"Open", L"Abrir"), 90 * s); }},
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar botão no box", L"Enable button in the box", L"Activar botón en la caja"), T(L"A vassoura antes do OCR abre a Limpeza", L"The broom before OCR opens Cleanup", L"La escoba antes del OCR abre Limpieza")); rtoggle(kTogClockClean, r, g_clock.clean); }},
@@ -3701,9 +4002,10 @@ static void PaintSettings(HWND h) {
         adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Lixeira", L"Recycle Bin", L"Papelera"), T(L"Incluir a Lixeira na análise", L"Include the Recycle Bin in the scan", L"Incluir la Papelera en el análisis")); rtoggle(kTogCleanBin, r, ReadDword(L"CleanRecycle", 1) != 0); }});
         advanced(rows, kSecClean, std::move(adv));
     }
-    drawSection(T(L"Limpeza", L"Cleanup", L"Limpieza"), rows);
+    drawSection(T(L"Limpeza do PC", L"PC cleanup", L"Limpieza del PC"), rows);
+    } // Ferramentas (1)
 
-    // MONITOR: widgets flutuantes (disco, desempenho, uso de IA e bateria)
+    if (pg == kPgWidgets) { // WIDGETS (antes "Monitor"): disco, desempenho, uso de IA, bateria e música
     rows = {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Widget de disco", L"Disk widget", L"Widget de disco"), T(L"Espaço livre sempre visível na área de trabalho", L"Free space always visible on the desktop", L"Espacio libre siempre visible en el escritorio")); rtoggle(kTogDiskW, r, WidgetOn(kWDisk)); }},
     };
@@ -3746,10 +4048,11 @@ static void PaintSettings(HWND h) {
         rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anexar à barra de tarefas", L"Attach to the taskbar", L"Anclar a la barra de tareas"), T(L"Só voltar, tocar/pausar e avançar, ao lado da bandeja", L"Just previous, play/pause and next, next to the tray", L"Solo anterior, reproducir/pausar y siguiente, junto a la bandeja")); rtoggle(kTogMusicDock, r, ReadDword(L"MusicDocked", 0) != 0); }});
     if (WidgetOn(kWMusic) && !ReadDword(L"MusicDocked", 0))
         rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Uma linha: capa, música e os três botões", L"One line: cover, song and the three buttons", L"Una línea: portada, canción y los tres botones")); rtoggle(kTogMusicCompact, r, ReadDword(L"MusicCompact", 0) != 0); }});
-    drawSection(T(L"Monitor", L"Monitor", L"Monitor"), rows);
+    drawSection(L"", rows);
+    } // Widgets
     } // !g_lite
 
-    // OUTROS: OCR (também no Lite)
+    if (pg == kPgFerr) { // FERRAMENTAS (2): OCR (também no Lite), Gravar tela e botão personalizado
     std::wstring ocrSub = std::wstring(T(L"Lê o texto de qualquer área da tela", L"Reads text from any area of the screen", L"Lee el texto de cualquier área de la pantalla"));
     if (!HotkeyName(OcrHotkey()).empty()) ocrSub += L" · " + HotkeyName(OcrHotkey());
     rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, L"OCR", ocrSub.c_str()); rtoggle(kOcrOn, r, g_clock.ocr); }}};
@@ -3782,8 +4085,10 @@ static void PaintSettings(HWND h) {
             rlabel(r, T(L"Pastas padrão Vizu", L"Vizu folder set", L"Carpetas estándar Vizu"), names.c_str()); rpill(r, kBtnFolders, T(L"Editar", L"Edit", L"Editar"), 90 * s); }});
         advanced(rows, kSecOther, std::move(adv));
     }
-    drawSection(T(L"Outros", L"Other", L"Otros"), rows);
+    drawSection(T(L"Ler texto, gravar e botão", L"Read text, record and button", L"Leer texto, grabar y botón"), rows);
+    } // Ferramentas (2)
 
+    if (pg == kPgWall) // WALL ENGINE
     // WALLENGINE: chuva, WallClock e calendário no papel de parede (cada um com o seu Avançado, só quando ligado)
     if (!g_lite) {
         rows.clear();
@@ -3900,9 +4205,79 @@ static void PaintSettings(HWND h) {
             rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cor dos números", L"Number color", L"Color de los números"), nullptr); dot(r, kCalNum, g_cfg.calNum); }});
             rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cores e tamanho originais", L"Original colors and size", L"Colores y tamaño originales"), T(L"Volta ao padrão Classic", L"Back to the Classic default", L"Vuelve al estándar Classic")); rpill(r, kCalReset, T(L"Restaurar", L"Restore", L"Restaurar"), 110 * s); }});
         }
-        drawSection(L"WallEngine", rows);
+        drawSection(L"", rows);
     }
 
+    if (pg == kPgTeclado) { // TECLADO: os mesmos atalhos das páginas de cada ferramenta
+        rows.clear();
+        if (!g_lite) rows.push_back(hotkeyRow(kHkClean, CleanHotkey(), T(L"da Limpeza", L"Cleanup", L"Limpieza")));
+        rows.push_back(hotkeyRow(kHkOcr, OcrHotkey(), T(L"do OCR", L"OCR", L"del OCR")));
+        if (!g_lite) rows.push_back(hotkeyRow(kHkRec, RecHotkey(), T(L"de gravar a tela", L"screen recording", L"de grabar la pantalla")));
+        drawSection(L"", rows);
+        rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Restaurar atalhos", L"Restore shortcuts", L"Restaurar atajos"), T(L"Volta todos os atalhos ao padrão do Vizu. Esc cancela uma gravação.", L"Returns all shortcuts to Vizu's defaults. Esc cancels a recording.", L"Vuelve todos los atajos al estándar de Vizu. Esc cancela una grabación.")); rpill(r, kKeysReset, T(L"Restaurar", L"Restore", L"Restaurar"), 110 * s); }}};
+        drawSection(T(L"Padrão", L"Default", L"Estándar"), rows);
+    }
+    if (secNo == secBefore) { // página sem nada nesta edição (Lite)
+        p.Text(T(L"Disponível na edição completa do Vizu.", L"Available in the full edition of Vizu.", L"Disponible en la edición completa de Vizu."), D2D1::RectF(x0 + 8 * s, y, x0 + colW, y + 24 * s), 14, th.text2);
+        y += 40 * s;
+    }
+
+
+    if (pg == kPgGeral) { // GERAL (2): Aparência, Sobre, Sistema
+    // TEMAS: 5 cartões com miniatura
+    rows.clear();
+    rows.push_back({120 * s, 0, [&](D2D1_RECT_F r) {
+        struct TC { const wchar_t* name; UINT bg, panel, acc; int mode; };
+        TC tc[5] = {{T(L"Claro", L"Light", L"Claro"), 0xF5F5F7, 0xFFFFFF, 0x1D1D1F, ui::kThemeLight}, {T(L"Escuro", L"Dark", L"Oscuro"), 0x0B0B0C, 0x1C1C1E, 0x4A4F57, ui::kThemeDark},
+                    {L"Windows", 0xE4E9F1, 0xFFFFFF, ui::SystemAccent(), ui::kThemeWindows}, {L"Vizu Classic", 0x2E333B, 0x4A4F57, 0xFF6633, ui::kThemeClassic},
+                    {L"Vizu Crispy", 0x070708, 0x141416, ui::NeonColor(), ui::kThemeCrispy}};
+        float gap = 14 * s, l = r.left + 16 * s, cw = (r.right - 16 * s - l - 4 * gap) / 5, chh = 64 * s, cy = r.top + 14 * s;
+        for (int i = 0; i < 5; ++i) {
+            float cx = l + i * (cw + gap);
+            D2D1_RECT_F b = D2D1::RectF(cx, cy, cx + cw, cy + chh);
+            int id = tc[i].mode == ui::kThemeClassic ? kTheme4 : kTheme0 + tc[i].mode;
+            bool sel = (int)g_cfg.themeMode == tc[i].mode, hh = hit(id, D2D1::RectF(b.left - 4 * s, b.top - 4 * s, b.right + 4 * s, b.bottom + 28 * s));
+            if (sel && th.neon) p.Neon(D2D1::RectF(b.left - 3 * s, b.top - 3 * s, b.right + 3 * s, b.bottom + 3 * s), 12 * s); // tema selecionado com neon
+            if (sel) p.Stroke(D2D1::RectF(b.left - 3 * s, b.top - 3 * s, b.right + 3 * s, b.bottom + 3 * s), 12 * s, th.classic || th.neon ? th.accent : th.text, 2 * s);
+            else if (hh) p.Stroke(D2D1::RectF(b.left - 3 * s, b.top - 3 * s, b.right + 3 * s, b.bottom + 3 * s), 12 * s, th.text2, 1 * s);
+            p.Fill(b, 10 * s, ui::Rgba(tc[i].bg));
+            p.Stroke(b, 10 * s, th.stroke, 1 * s);
+            p.Fill(D2D1::RectF(b.left + 10 * s, b.top + 10 * s, b.left + 10 * s + (cw - 20 * s) * 0.6f, b.top + 16 * s), 3 * s, ui::Rgba(tc[i].panel));
+            p.Fill(D2D1::RectF(b.left + 10 * s, b.top + 22 * s, b.left + 10 * s + (cw - 20 * s) * 0.4f, b.top + 28 * s), 3 * s, ui::Rgba(tc[i].panel));
+            p.Fill(D2D1::RectF(b.right - 36 * s, b.bottom - 20 * s, b.right - 10 * s, b.bottom - 10 * s), 5 * s, ui::Rgba(tc[i].acc));
+            if (sel && th.neon) p.NeonText(tc[i].name, D2D1::RectF(b.left - 10 * s, b.bottom + 8 * s, b.right + 10 * s, b.bottom + 26 * s), 12, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+            else p.Text(tc[i].name, D2D1::RectF(b.left - 10 * s, b.bottom + 8 * s, b.right + 10 * s, b.bottom + 26 * s), 12, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }});
+    rows.push_back({RH, 0, [&](D2D1_RECT_F r) { // cor de destaque: amostras + RGB; fora do Crispy ficam a 35% e só avisam
+            rlabel(r, T(L"Cor de destaque", L"Accent color", L"Color de acento"), T(L"Muda o neon de toda a interface. Disponível no tema Crispy.", L"Changes the neon of the whole interface. Available in the Crispy theme.", L"Cambia el neón de toda la interfaz. Disponible en el tema Crispy."));
+            bool swOn = g_cfg.themeMode == ui::kThemeCrispy;
+            if (!swOn) rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 0.35f), nullptr);
+            D2D1_RECT_F box = rbox(r, 7 * 30 * s + 24 * s);
+            float d = 22 * s, cy = (box.top + box.bottom) / 2;
+            for (int i = 0; i < 7; ++i) {
+                float cx = box.left + 6 * s + i * 30 * s + d / 2;
+                D2D1_RECT_F rr = D2D1::RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2);
+                bool hh = hit(i < 6 ? kNeon0 + i : kNeonRgb, D2D1::RectF(rr.left - 4 * s, rr.top - 4 * s, rr.right + 4 * s, rr.bottom + 4 * s));
+                bool sel = i < 6 ? g_cfg.neon == kNeonPresets[i] : std::find(kNeonPresets, kNeonPresets + 6, (UINT)g_cfg.neon) == kNeonPresets + 6;
+                if (i < 6) p.Fill(rr, d / 2, ui::Rgba(kNeonPresets[i]));
+                else {
+                    p.Fill(rr, d / 2, sel ? ui::Rgba(g_cfg.neon) : ui::Rgba(0xFFFFFF, 0.08f));
+                    p.Text(L"RGB", D2D1::RectF(rr.left - 6 * s, rr.top, rr.right + 6 * s, rr.bottom), 8.5f, sel ? ui::Rgba(0x0B0B0C) : th.text, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                if (sel || hh) p.Stroke(D2D1::RectF(rr.left - 4 * s, rr.top - 4 * s, rr.right + 4 * s, rr.bottom + 4 * s), d / 2 + 4 * s, sel ? ui::Rgba(0xFFFFFF, 0.9f) : ui::Rgba(0xFFFFFF, 0.35f), 1.4f * s);
+            }
+            if (!swOn) rt->PopLayer();
+        }});
+    drawSection(T(L"Aparência", L"Appearance", L"Apariencia"), rows);
+    // SOBRE: versão, Sobre o programa e Agradecimentos
+    rows = {
+        {RH, 0, [&](D2D1_RECT_F r) { std::wstring v = L"Vizu " + ShortVersion() + (g_lite ? L" Lite" : L"");
+            rlabel(r, v.c_str(), T(L"Procura versões novas no GitHub.", L"Looks for new versions on GitHub.", L"Busca versiones nuevas en GitHub.")); rpill(r, kBtnUpdate, T(L"Procurar atualizações", L"Check for updates", L"Buscar actualizaciones"), 190 * s); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Sobre o programa", L"About", L"Acerca del programa"), nullptr); rpill(r, kLinkAbout, T(L"Ver", L"View", L"Ver"), 80 * s); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Agradecimentos", L"Thanks", L"Agradecimientos"), nullptr); rpill(r, kLinkThanks, T(L"Ver", L"View", L"Ver"), 80 * s); }},
+    };
+    drawSection(T(L"Sobre", L"About", L"Acerca de"), rows);
     // SISTEMA: só Avançado
     rows.clear();
     advanced(rows, kSecSys, {
@@ -3933,51 +4308,6 @@ static void PaintSettings(HWND h) {
     });
     drawSection(T(L"Sistema", L"System", L"Sistema"), rows);
 
-    // TEMAS: 5 cartões com miniatura
-    rows.clear();
-    rows.push_back({120 * s, 0, [&](D2D1_RECT_F r) {
-        struct TC { const wchar_t* name; UINT bg, panel, acc; int mode; };
-        TC tc[5] = {{T(L"Claro", L"Light", L"Claro"), 0xF5F5F7, 0xFFFFFF, 0x1D1D1F, ui::kThemeLight}, {T(L"Escuro", L"Dark", L"Oscuro"), 0x0B0B0C, 0x1C1C1E, 0x4A4F57, ui::kThemeDark},
-                    {L"Windows", 0xE4E9F1, 0xFFFFFF, ui::SystemAccent(), ui::kThemeWindows}, {L"Vizu Classic", 0x2E333B, 0x4A4F57, 0xFF6633, ui::kThemeClassic},
-                    {L"Vizu Crispy", 0x070708, 0x141416, ui::NeonColor(), ui::kThemeCrispy}};
-        float gap = 14 * s, l = r.left + 16 * s, cw = (r.right - 16 * s - l - 4 * gap) / 5, chh = 64 * s, cy = r.top + 14 * s;
-        for (int i = 0; i < 5; ++i) {
-            float cx = l + i * (cw + gap);
-            D2D1_RECT_F b = D2D1::RectF(cx, cy, cx + cw, cy + chh);
-            int id = tc[i].mode == ui::kThemeClassic ? kTheme4 : kTheme0 + tc[i].mode;
-            bool sel = (int)g_cfg.themeMode == tc[i].mode, hh = hit(id, D2D1::RectF(b.left - 4 * s, b.top - 4 * s, b.right + 4 * s, b.bottom + 28 * s));
-            if (sel && th.neon) p.Neon(D2D1::RectF(b.left - 3 * s, b.top - 3 * s, b.right + 3 * s, b.bottom + 3 * s), 12 * s); // tema selecionado com neon
-            if (sel) p.Stroke(D2D1::RectF(b.left - 3 * s, b.top - 3 * s, b.right + 3 * s, b.bottom + 3 * s), 12 * s, th.classic || th.neon ? th.accent : th.text, 2 * s);
-            else if (hh) p.Stroke(D2D1::RectF(b.left - 3 * s, b.top - 3 * s, b.right + 3 * s, b.bottom + 3 * s), 12 * s, th.text2, 1 * s);
-            p.Fill(b, 10 * s, ui::Rgba(tc[i].bg));
-            p.Stroke(b, 10 * s, th.stroke, 1 * s);
-            p.Fill(D2D1::RectF(b.left + 10 * s, b.top + 10 * s, b.left + 10 * s + (cw - 20 * s) * 0.6f, b.top + 16 * s), 3 * s, ui::Rgba(tc[i].panel));
-            p.Fill(D2D1::RectF(b.left + 10 * s, b.top + 22 * s, b.left + 10 * s + (cw - 20 * s) * 0.4f, b.top + 28 * s), 3 * s, ui::Rgba(tc[i].panel));
-            p.Fill(D2D1::RectF(b.right - 36 * s, b.bottom - 20 * s, b.right - 10 * s, b.bottom - 10 * s), 5 * s, ui::Rgba(tc[i].acc));
-            if (sel && th.neon) p.NeonText(tc[i].name, D2D1::RectF(b.left - 10 * s, b.bottom + 8 * s, b.right + 10 * s, b.bottom + 26 * s), 12, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
-            else p.Text(tc[i].name, D2D1::RectF(b.left - 10 * s, b.bottom + 8 * s, b.right + 10 * s, b.bottom + 26 * s), 12, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
-    }});
-    if (g_cfg.themeMode == ui::kThemeCrispy)
-        rows.push_back({RH, 0, [&](D2D1_RECT_F r) { // cor do neon: amostras + RGB personalizado
-            rlabel(r, T(L"Cor do neon", L"Neon color", L"Color del neón"), T(L"Muda o destaque de toda a interface", L"Changes the accent of the whole interface", L"Cambia el acento de toda la interfaz"));
-            D2D1_RECT_F box = rbox(r, 7 * 30 * s + 24 * s);
-            float d = 22 * s, cy = (box.top + box.bottom) / 2;
-            for (int i = 0; i < 7; ++i) {
-                float cx = box.left + 6 * s + i * 30 * s + d / 2;
-                D2D1_RECT_F rr = D2D1::RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2);
-                bool hh = hit(i < 6 ? kNeon0 + i : kNeonRgb, D2D1::RectF(rr.left - 4 * s, rr.top - 4 * s, rr.right + 4 * s, rr.bottom + 4 * s));
-                bool sel = i < 6 ? g_cfg.neon == kNeonPresets[i] : std::find(kNeonPresets, kNeonPresets + 6, (UINT)g_cfg.neon) == kNeonPresets + 6;
-                if (i < 6) p.Fill(rr, d / 2, ui::Rgba(kNeonPresets[i]));
-                else {
-                    p.Fill(rr, d / 2, sel ? ui::Rgba(g_cfg.neon) : ui::Rgba(0xFFFFFF, 0.08f));
-                    p.Text(L"RGB", D2D1::RectF(rr.left - 6 * s, rr.top, rr.right + 6 * s, rr.bottom), 8.5f, sel ? ui::Rgba(0x0B0B0C) : th.text, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
-                }
-                if (sel || hh) p.Stroke(D2D1::RectF(rr.left - 4 * s, rr.top - 4 * s, rr.right + 4 * s, rr.bottom + 4 * s), d / 2 + 4 * s, sel ? ui::Rgba(0xFFFFFF, 0.9f) : ui::Rgba(0xFFFFFF, 0.35f), 1.4f * s);
-            }
-        }});
-    drawSection(T(L"Temas", L"Themes", L"Temas"), rows);
-
     if (g_lite) { // quadro do Lite: o que fica de fora e como conseguir
         D2D1_RECT_F box = D2D1::RectF(rx, y - 10 * s, rx + rw, y + 62 * s);
         p.Stroke(box, 12 * s, th.stroke);
@@ -3991,46 +4321,97 @@ static void PaintSettings(HWND h) {
         p.Pill(b, T(L"Atualizar edição", L"Upgrade edition", L"Mejorar edición"), hit(kBtnLiteUpgrade, b));
         y = box.bottom + 34 * s;
     }
+    } // Geral (2)
 
-    // CLIQUE PARA VER: Sobre o programa e Agradecimentos abrem fora do corpo da página
-    p.Text(T(L"Clique para ver", L"Click to see", L"Haz clic para ver"), D2D1::RectF(x0, y, x0 + colW, y + 22 * s), 13, th.text2);
-    {
-        float lx = rx;
-        for (int i = 0; i < 2; ++i) {
-            const wchar_t* t = i ? T(L"Agradecimentos", L"Thanks", L"Agradecimientos") : T(L"Sobre o programa", L"About", L"Acerca del programa");
-            float tw = p.Measure(t, 13, DWRITE_FONT_WEIGHT_MEDIUM);
-            D2D1_RECT_F lr = D2D1::RectF(lx, y, lx + tw + 2 * s, y + 22 * s);
-            bool hh = hit(i ? kLinkThanks : kLinkAbout, D2D1::RectF(lr.left - 4 * s, lr.top - 4 * s, lr.right + 4 * s, lr.bottom + 4 * s));
-            if (th.neon) p.NeonText(t, lr, 13, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, p.A(kLinkAbout * 64 + i, hh ? 1.0f : 0.35f, 200)); // links com neon
-            else p.Text(t, lr, 13, hh && th.classic ? th.accent : th.text, DWRITE_FONT_WEIGHT_MEDIUM);
-            if (hh) p.Fill(D2D1::RectF(lr.left, lr.bottom - 1 * s, lr.right - 2 * s, lr.bottom), 0, hh && (th.classic || th.neon) ? th.accent : th.text);
-            lx = lr.right + 40 * s;
-        }
-        y += 22 * s + 44 * s;
-    }
     } // página principal
 
-    // RODAPÉ: Atualizações · Desinstalar · Pasta do programa · Encerrar processo
-    {
-        float gap = 12 * s, bw = (sz.width - 2 * pad - 3 * gap) / 4;
-        int ids[4] = {kBtnUpdate, kBtnUninstall, kBtnFolder, kBtnQuit};
-        const wchar_t* lab[4] = {T(L"Atualizações", L"Updates", L"Actualizaciones"), T(L"Desinstalar", L"Uninstall", L"Desinstalar"),
-                                 T(L"Pasta do programa", L"Program folder", L"Carpeta del programa"), T(L"Encerrar processo", L"Quit process", L"Cerrar proceso")};
-        for (int i = 0; i < 4; ++i) {
-            D2D1_RECT_F b = D2D1::RectF(x0 + i * (bw + gap), y, x0 + i * (bw + gap) + bw, y + 40 * s);
-            bool hh = hit(ids[i], b);
-            if (th.neon && ids[i] == kBtnQuit) { // "Encerrar processo": neon no laranja
-                p.Pill(b, L"", hh, false, ids[i]);
-                p.NeonText(lab[i], p.Press(b, ids[i], hh), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
-            } else p.Pill(b, lab[i], hh, false, ids[i]);
-        }
-        y += 40 * s + 32 * s;
-    }
-    g_setContentH = y + g_setScroll - top;
+    g_setContentH = y + 96 * s + g_setScroll - top;
     rt->PopAxisAlignedClip();
+    clipTop = 0;
+
+    // ---------- barra fixa "Estilo de uso": faixa preta em degradê por trás, que some nas pontas ----------
+    {
+        D2D1_COLOR_F base = th.neon ? ui::Rgba(0x07080B) : th.dark ? ui::Rgba(0x111317) : ui::Rgba(0xF2F3F5);
+        float bandL = cl + 16 * s, bandR = sz.width, bandH = 96 * s;
+        for (int i = 0; i < 24; ++i) { // degradê vertical 92% -> 0, recortado em faixas finas
+            float t0 = i / 24.0f, a = 0.92f * (1 - t0) * (1 - t0 * 0.3f);
+            D2D1_COLOR_F c = base; c.a = a * (th.glass ? 0.85f : 1.0f);
+            float yy0 = bandH * t0, yy1 = bandH * (i + 1) / 24.0f;
+            for (int j = 0; j < 12; ++j) { // máscara horizontal: some nas pontas (sem borda reta junto da barra lateral)
+                float u0 = j / 12.0f, u1 = (j + 1) / 12.0f, m = min(1.0f, min((u0 + u1) * 0.5f * 4, (1 - (u0 + u1) * 0.5f) * 5));
+                D2D1_COLOR_F cc = c; cc.a *= max(0.0f, m);
+                p.Fill(D2D1::RectF(bandL + (bandR - bandL) * u0, yy0, bandL + (bandR - bandL) * u1 + 0.5f, yy1 + 0.5f), 0, cc);
+            }
+        }
+        if (!g_lite) {
+            const wchar_t* lab = T(L"Estilo de uso", L"Usage style", L"Estilo de uso");
+            std::wstring names[3] = {T(L"Essencial", L"Essential", L"Esencial"), T(L"Designer", L"Designer", L"Diseñador"), T(L"Personalizado", L"Custom", L"Personalizado")};
+            float lw = p.Measure(lab, 13, DWRITE_FONT_WEIGHT_MEDIUM), segW = 330 * s, pw = 20 * s + lw + 16 * s + segW + 6 * s;
+            float cx = cl + (sz.width - cl) / 2;
+            D2D1_RECT_F pill = D2D1::RectF(cx - pw / 2, 20 * s, cx + pw / 2, 64 * s);
+            p.Fill(pill, 22 * s, ui::Rgba(th.dark ? 0x14161C : 0xFFFFFF, 0.55f));
+            glassBox(pill, 22 * s, 0.04f);
+            p.Text(lab, D2D1::RectF(pill.left + 20 * s, pill.top, pill.left + 20 * s + lw + 4 * s, pill.bottom), 13, th.text2, DWRITE_FONT_WEIGHT_MEDIUM);
+            D2D1_RECT_F seg = D2D1::RectF(pill.right - 6 * s - segW, pill.top + 6 * s, pill.right - 6 * s, pill.bottom - 6 * s), parts[3];
+            int hot = g_setHot >= kPreset0 && g_setHot <= kPreset2 ? g_setHot - kPreset0 : -1;
+            p.Segmented(seg, names, 3, g_preset, hot, parts, kPreset0);
+            for (int i = 0; i < 3; ++i) hit(kPreset0 + i, parts[i]);
+        }
+        D2D1_RECT_F close = D2D1::RectF(sz.width - 28 * s - 32 * s, 26 * s, sz.width - 28 * s, 58 * s);
+        p.CircleButton(close, L"\xE711", hit(kBtnClose, close), kBtnClose, th.neon);
+    }
     if (th.neon) { // barra de rolagem Crispy: trilho grafite fino e botão laranja com neon
         float viewH = sz.height - top, maxS = g_setContentH - viewH;
         if (maxS > 1) p.ScrollBar(D2D1::RectF(sz.width - 9 * s, top + 6 * s, sz.width - 5 * s, sz.height - 14 * s), g_setScroll / maxS, viewH / g_setContentH);
+    }
+    // ---------- dica com o nome (barra recolhida) ----------
+    if (g_navMini && g_setHot >= kNav0 && g_setHot <= kNav7) {
+        for (auto& e : g_setHits) if (e.first == g_setHot) {
+            std::wstring n = PageName(g_setHot - kNav0);
+            float tw = p.Measure(n, 13, DWRITE_FONT_WEIGHT_MEDIUM) + 22 * s, cy = (e.second.top + e.second.bottom) / 2;
+            D2D1_RECT_F tip = D2D1::RectF(e.second.right + 12 * s, cy - 15 * s, e.second.right + 12 * s + tw, cy + 15 * s);
+            p.Fill(tip, 10 * s, ui::Rgba(0x14161C, 0.92f)); p.Stroke(tip, 10 * s, ui::Rgba(0xFFFFFF, 0.14f), 1 * s);
+            p.Text(n, tip, 13, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+            break;
+        }
+    }
+    // ---------- aviso "Salvo": pílula de vidro que cai do topo como gota e some em ~2 s ----------
+    {
+        float age = (float)(g_setAnim.now - g_savedT);
+        if (age >= 0 && age < 1900 && !g_savedText.empty()) {
+            g_setAnim.busy = true;
+            float k = g_setAnim.reduced ? 1.0f : min(1.0f, age / 550), back = 1 + 2.56f * powf(k - 1, 3) + 1.56f * powf(k - 1, 2);
+            float fade = age > 1600 ? (1900 - age) / 300 : min(1.0f, age / 150);
+            float tw = p.Measure(g_savedText, 13, DWRITE_FONT_WEIGHT_MEDIUM) + 12 * s + 22 * s + 10 * s + 20 * s;
+            float cx = cl + (sz.width - cl) / 2, ty = 22 * s - (1 - back) * 60 * s;
+            D2D1_RECT_F t = D2D1::RectF(cx - tw / 2, ty, cx + tw / 2, ty + 44 * s);
+            rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), max(0.0f, fade)), nullptr);
+            p.Fill(t, 22 * s, ui::Rgba(0x1E2127, 0.9f)); glassBox(t, 22 * s, 0.06f);
+            D2D1_RECT_F dot = D2D1::RectF(t.left + 12 * s, t.top + 11 * s, t.left + 34 * s, t.top + 33 * s);
+            if (th.neon) p.Neon(dot, 11 * s, 0.7f);
+            p.Fill(dot, 11 * s, acc);
+            p.Feather("M20 6L9 17l-5-5", dot, 12 * s, ui::Rgba(0x000000), 3);
+            p.Text(g_savedText, D2D1::RectF(dot.right + 10 * s, t.top, t.right - 10 * s, t.bottom), 13, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_MEDIUM);
+            rt->PopLayer();
+        }
+    }
+    // ---------- confirmação "Desinstalar o Vizu?" ----------
+    if (g_confirmUninst) {
+        g_setHits.clear(); // só os dois botões respondem
+        p.Fill(D2D1::RectF(0, 0, sz.width, sz.height), 0, ui::Rgba(0x050608, 0.6f));
+        float dw = 420 * s, dh = 190 * s, cx = sz.width / 2, cy = sz.height / 2;
+        D2D1_RECT_F d = D2D1::RectF(cx - dw / 2, cy - dh / 2, cx + dw / 2, cy + dh / 2);
+        p.Fill(d, 28 * s, ui::Rgba(0x202329, 0.96f)); glassBox(d, 28 * s, 0.05f);
+        p.Text(T(L"Desinstalar o Vizu?", L"Uninstall Vizu?", L"¿Desinstalar Vizu?"), D2D1::RectF(d.left + 32 * s, d.top + 32 * s, d.right - 32 * s, d.top + 60 * s), 22, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        p.Paragraph(T(L"Seus ajustes e atalhos serão apagados. Isso não pode ser desfeito.", L"Your settings and shortcuts will be erased. This can't be undone.", L"Tus ajustes y atajos se borrarán. Esto no se puede deshacer."),
+                    d.left + 32 * s, d.top + 70 * s, dw - 64 * s, 14, ui::Rgba(0xBCC2CC));
+        D2D1_RECT_F yes = D2D1::RectF(d.right - 32 * s - 124 * s, d.bottom - 32 * s - 40 * s, d.right - 32 * s, d.bottom - 32 * s);
+        D2D1_RECT_F no = D2D1::RectF(yes.left - 10 * s - 110 * s, yes.top, yes.left - 10 * s, yes.bottom);
+        bool hn = hit(kUninstNo, no), hy = hit(kUninstYes, yes);
+        p.Fill(no, 20 * s, ui::Rgba(0xFFFFFF, hn ? 0.18f : 0.12f));
+        p.Text(T(L"Cancelar", L"Cancel", L"Cancelar"), no, 14, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+        p.Fill(yes, 20 * s, ui::Rgba(hy ? 0xFF8A80 : 0xFF6B5E));
+        p.Text(T(L"Desinstalar", L"Uninstall", L"Desinstalar"), yes, 14, ui::Rgba(0x000000), DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     p.WindowFrame(D2D1::RectF(0, 0, sz.width, sz.height), th.neon && !th.glass ? 20 * s : 8 * s);
     if (openLayer) rt->PopLayer();
@@ -4047,7 +4428,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         float s = WndScale(h);
         bool onButton = false;
         for (auto& e : g_setHits) if (ui::Hit(e.second, pt)) onButton = true;
-        return pt.y < 96 * s && !onButton ? HTCAPTION : HTCLIENT;
+        return pt.y < 64 * s && !onButton && !g_confirmUninst ? HTCAPTION : HTCLIENT;
     }
     case WM_MOUSEMOVE: {
         POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -4072,16 +4453,34 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSEWHEEL: {
         RECT rc; GetClientRect(h, &rc);
-        float viewH = rc.bottom - 100 * WndScale(h);
+        float viewH = (float)rc.bottom;
+        if (g_confirmUninst) return 0;
         g_setScroll = max(0.0f, min(max(0.0f, g_setContentH - viewH), g_setScroll - GET_WHEEL_DELTA_WPARAM(wp) * 0.6f));
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
     case WM_KEYDOWN: case WM_SYSKEYDOWN: // capturando atalho: a tecla vira o atalho (Alt incluído)
-        if (CaptureKey((UINT)wp)) { InvalidateRect(h, nullptr, FALSE); return 0; }
+        { int was = g_capHot;
+          if (CaptureKey((UINT)wp)) {
+              if (was && !g_capHot && !g_capFail && wp != VK_ESCAPE) SetToast(T(L"Atalho salvo", L"Shortcut saved", L"Atajo guardado"));
+              InvalidateRect(h, nullptr, FALSE); return 0; } }
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE && g_confirmUninst) { g_confirmUninst = false; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE && (g_searchFocus || !g_setQuery.empty())) { g_setQuery.clear(); g_searchFocus = false; g_setScroll = 0; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (msg == WM_KEYDOWN && wp == 'F' && GetKeyState(VK_CONTROL) < 0) { g_navMini = false; g_searchFocus = true; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (msg == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN) && !g_searchFocus && !g_confirmUninst) { // teclado: troca de página
+            int n = max(0, min((int)kPgCount - 1, g_setNav + (wp == VK_DOWN ? 1 : -1)));
+            if (n != g_setNav) SettingsAction(kNav0 + n);
+            InvalidateRect(h, nullptr, FALSE); return 0;
+        }
         if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (g_setPage) { g_setPage = 0; g_setScroll = 0; InvalidateRect(h, nullptr, FALSE); } else CloseSettings(); return 0; }
         break;
     case WM_SYSCHAR: if (g_capHot) return 0; break; // sem bipe com Alt+tecla durante a captura
+    case WM_CHAR: // v20: digitação no campo de busca
+        if (!g_searchFocus || g_capHot) break;
+        if (wp == VK_BACK) { if (!g_setQuery.empty()) g_setQuery.pop_back(); }
+        else if (wp >= 32 && g_setQuery.size() < 60) g_setQuery += (wchar_t)wp;
+        else break;
+        g_setScroll = 0; g_pageT0 = ui::NowMs(); InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE && g_capHot) { CaptureHotkey(g_capHot); InvalidateRect(h, nullptr, FALSE); } break;
     case WM_SIZE: // minimizada: o fundo escuro some junto; restaurada: volta
         if (g_dimWnd) ShowWindow(g_dimWnd, wp == SIZE_MINIMIZED ? SW_HIDE : SW_SHOWNOACTIVATE);
@@ -4095,7 +4494,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE: if (wp == 1 || !IsWindowVisible(h) || IsIconic(h)) DestroyWindow(h); else CloseSettings(); return 0; // wp = 1: fim da animação de fechar
-    case WM_DESTROY: g_setClosing = false; g_setAnim.m.clear(); KillTimer(h, ui::kAnimTick); if (g_capHot) CaptureHotkey(g_capHot); g_setPage = 0; g_setSurf.Release(); g_setHits.clear(); g_settingsWnd = nullptr; if (g_dimWnd) { DestroyWindow(g_dimWnd); g_dimWnd = nullptr; } return 0;
+    case WM_DESTROY: g_setClosing = false; g_setAnim.m.clear(); KillTimer(h, ui::kAnimTick); if (g_capHot) CaptureHotkey(g_capHot); g_setPage = 0; g_setQuery.clear(); g_searchFocus = false; g_confirmUninst = false; g_lensT0 = -1e9; g_setSurf.Release(); g_setHits.clear(); g_settingsWnd = nullptr; if (g_dimWnd) { DestroyWindow(g_dimWnd); g_dimWnd = nullptr; } return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -4130,7 +4529,8 @@ static void OpenSettings() {
     UINT dpi = 96;
     if (HWND fg = GetForegroundWindow()) dpi = GetDpiForWindow(fg);
     float s = dpi / 96.0f;
-    int w = min((int)(880 * s), (int)(mi.rcWork.right - mi.rcWork.left - 40)), h = min((int)(860 * s), (int)(mi.rcWork.bottom - mi.rcWork.top - 40));
+    int w = min((int)(1180 * s), (int)(mi.rcWork.right - mi.rcWork.left - 40)), h = min((int)(780 * s), (int)(mi.rcWork.bottom - mi.rcWork.top - 40)); // v20: barra lateral + coluna de 700 px
+    g_pageT0 = ui::NowMs();
     g_setScroll = 0;
     g_setHot = 0;
     if (g_dimWnd) DestroyWindow(g_dimWnd);
