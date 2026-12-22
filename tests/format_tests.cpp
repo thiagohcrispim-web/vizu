@@ -10,6 +10,7 @@
 #include <d2d1_3.h>
 #include "../Formats.h"
 #include "../Update.h"
+#include "../Search.h"
 #include "../PdfEdit.h"
 #include <iostream>
 #include <stdexcept>
@@ -119,6 +120,17 @@ int wmain() {
         Check(upd::Compare(L"9.8.9", L"9.8.10") < 0, "9.8.10 is newer than 9.8.9");
         Check(upd::Compare(L"v9.8.7", L"9.8.7") == 0, "leading v is ignored");
         Check(upd::Compare(L"10.0.0", L"9.9.9") > 0, "major version wins");
+        // rodapé das Configurações: resultado da última verificação
+        Check(upd::LastCheck(L"") == upd::kUnchecked, "no successful check is not 'up to date'");
+        Check(upd::LastCheck(upd::kVersion) == upd::kUpToDate, "same version is up to date");
+        Check(upd::LastCheck(L"99.0.0") == upd::kNewVersion, "newer version is reported");
+        Check(upd::LastCheck(L"1.0.0") == upd::kUpToDate, "older published version is up to date");
+        // busca das Configurações: sem acentos e sem maiúsculas
+        Check(srch::Match(L"Mini-rel\u00F3gio", L"RELOGIO"), "search ignores accents and case in the text");
+        Check(srch::Match(L"Conversao", L"Convers\u00C3o"), "search ignores accents and case in the query");
+        Check(srch::Match(L"\u00CDcone na \u00E1rea de notifica\u00E7\u00E3o", L"icone na area de notificacao"), "all Portuguese accents fold");
+        Check(srch::Match(L"Espa\u00F1ol", L"espanol"), "search folds the Spanish n");
+        Check(!srch::Match(L"Agenda", L"relogio"), "search still rejects other text");
         // PDF: um '<' solto no fim do objeto não pode travar o leitor (antes ficava em laço infinito)
         Check(pdfedit::Refs("<< /A <").empty(), "lone '<' at end returns");
         Check(pdfedit::Renumber("5 0 R <", {}).size() > 0, "Renumber finishes with a lone '<'");

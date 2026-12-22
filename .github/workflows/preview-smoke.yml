@@ -89,6 +89,29 @@ jobs:
           Get-ChildItem (Split-Path $exe) -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "instalado: $($_.Name) $($_.Length)" }
           Start-Sleep 8
           Check 'instalar e iniciar'
+          # Configuracoes: abre com /settings, tira um print e confere que a janela existe e o Vizu continua aberto
+          Add-Type -Namespace Win -Name Api -MemberDefinition @'
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, IntPtr title);
+          [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+          [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+          '@
+          $tut = [Win.Api]::FindWindowW('VizuTutorial', [IntPtr]::Zero) # o tutorial da primeira vez cobriria o print
+          if ($tut -ne [IntPtr]::Zero) { [void][Win.Api]::PostMessageW($tut, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 2 }
+          Start-Process $exe -ArgumentList '/settings'
+          Start-Sleep 8
+          $set = [Win.Api]::FindWindowW('VizuSettings', [IntPtr]::Zero)
+          if ($set -eq [IntPtr]::Zero -or -not [Win.Api]::IsWindowVisible($set)) { Write-Host '::error::Configuracoes - a janela nao abriu'; $failed = $true }
+          New-Item -ItemType Directory -Force prints | Out-Null
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($shot)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $g.Dispose()
+          $shot.Save((Join-Path $PWD 'prints\configuracoes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+          $shot.Dispose()
+          Check 'abrir as Configuracoes (/settings)'
+          if ($set -ne [IntPtr]::Zero) { [void][Win.Api]::PostMessageW($set, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 2 }
+          Check 'fechar as Configuracoes'
           foreach ($f in 'foto1.png', 'foto2.jpg', 'desenho1.svg', 'desenho3.svg', 'desenho4.svg') {
             Start-Process $exe -ArgumentList '/peek', "`"$(Join-Path $dir $f)`""
             Start-Sleep 20
@@ -106,3 +129,10 @@ jobs:
           }
           Get-EventLog -LogName Application -Source 'Application Error' -Newest 5 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Vizu' } | ForEach-Object { Write-Host $_.Message }
           if ($failed) { exit 1 }
+      - name: Guardar o print das Configurações
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: print-configuracoes
+          path: prints/configuracoes.png
+          if-no-files-found: error

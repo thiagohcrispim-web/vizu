@@ -59,6 +59,13 @@ inline std::string JsonString(const std::string& j, const char* key, size_t from
     return j.substr(p + 1, e - p - 1);
 }
 
+// Resultado da última verificação, a partir da versão que ela encontrou (vazia = nunca verificou ou falhou).
+// Compara com a versão instalada na hora: depois de atualizar, "versão nova" vira "atualizado" sozinho.
+enum CheckState { kUnchecked, kUpToDate, kNewVersion };
+inline CheckState LastCheck(const std::wstring& tag) {
+    return tag.empty() ? kUnchecked : Compare(kVersion, tag) < 0 ? kNewVersion : kUpToDate;
+}
+
 struct Release { std::wstring tag, url; std::string sha256; };
 
 // Última versão publicada: latest.json do repositório. Sem SHA-256 não há atualização (nada é instalado sem conferir).

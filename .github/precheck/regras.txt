@@ -305,3 +305,57 @@ arquivos: AiBattery.inc.h
 proibido: HidD_SetFeature|HidD_SetOutputReport|HidD_SetConfiguration
 motivo: o widget de bateria só pode LER os aparelhos. Os pedidos HID++ usam só funções de consulta (getFeature, bateria, nome); nunca grave relatórios de recurso ou de saída, que mudam a configuração do mouse/fone
 origem: v19.8.8 (bateria de receptores 2,4 GHz)
+
+id: rodape-verificacao-real
+arquivos: Vizu.cpp
+proibido: p\.Text\(T\(L"Tudo atualizado"
+exigido: upd::LastCheck\(g_updTag\)
+motivo: o rodapé das Configurações dizia "Tudo atualizado" como texto fixo, mesmo sem internet ou com versão nova. Ele mostra o resultado da última verificação (LastUpdateTag): atualizado, versão nova ou não verificado
+origem: v20.0.0
+
+id: busca-ignora-acentos
+arquivos: Vizu.cpp
+proibido: hay\.find\(q\)
+exigido: srch::Match\(hay, g_setQuery\)
+motivo: a busca das Configurações só trocava maiúsculas: "relogio" não achava "Relógio". Compare com srch::Match (Search.h), que tira os acentos dos dois lados
+origem: v20.0.0
+
+id: busca-abre-na-linha
+arquivos: Vizu.cpp
+proibido: g_searchHitPage|\{kPg\w+, [^{}\n]*nullptr\}
+exigido: g_findId = e\.id
+motivo: o resultado da busca abria só o topo da página. Cada item do SearchIndex precisa do botão da linha (id) e, se estiver no Avançado, da seção (adv), para rolar, abrir o bloco e destacar
+origem: v20.0.0
+
+id: chuva-caracteres-campo
+arquivos: Vizu.cpp
+proibido: MessageBoxW\([^\n]*rainCustomChars
+exigido: g_cfg\.rainCustomChars, 100\)
+motivo: "Caracteres personalizados" abria um MessageBox que só mostrava o texto: não dava para editar. Use AskText com limite de 100
+origem: v20.0.0
+
+id: iniciar-windows-repetido
+arquivos: Vizu.cpp
+proibido: rlabel\(r, T\(L"Iniciar com o Windows"
+motivo: a mesma chave (kTogAuto) aparecia duas vezes na página Geral. Fica só "Abrir com o Windows", em Início
+origem: v20.0.0
+
+id: preset-musica-personalizado
+arquivos: Vizu.cpp
+exigido: case kTogBatW: case kTogMusicW:
+motivo: os presets desligam o widget de música; mexer nele precisa passar o Estilo de uso para Personalizado (PresetOption), como os outros widgets
+origem: v20.0.0
+
+id: bateria-anexada-vazia
+arquivos: Widgets.inc.h
+proibido: L"Sem aparelhos"
+exigido: wd\.docked && bat\.empty\(\)\) \{[^\n]*SW_HIDE
+motivo: anexada à barra e sem aparelhos, a bateria ocupava espaço com "Sem aparelhos". Esconda a janela (sem destruir: o relógio dela é que a traz de volta)
+origem: v20.0.0
+
+id: bateria-leitura-por-minuto
+arquivos: Widgets.inc.h
+proibido: \+\+batTick % 60
+exigido: case WM_DEVICECHANGE:
+motivo: o relógio da bateria já é de 60 s; contar 60 toques fazia a leitura ser de hora em hora e a janela escondida demorava a voltar. Leia a cada toque e também quando o Windows avisar que um aparelho conectou
+origem: v20.0.0

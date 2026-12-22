@@ -6,6 +6,7 @@
 
 #include <pdh.h>
 #include <psapi.h>
+#include <dbt.h>
 #include <map>
 
 enum { kWDisk, kWPerf, kWAi, kWBat, kWMusic, kWCount };
@@ -447,7 +448,7 @@ static void BatRenderDocked(Widget& wd, const RECT& tb, const std::vector<BatDev
     D2D1_COLOR_F text = dk ? ui::Rgba(0xFFFFFF, 0.95f) : ui::Rgba(0x1D1D1F), text2 = dk ? ui::Rgba(0xFFFFFF, 0.62f) : ui::Rgba(0x000000, 0.58f);
     D2D1_COLOR_F hi = g_cfg.themeMode == ui::kThemeWindows ? g_theme.accent : ui::Rgba(0xFF6633);
     size_t n = min(bat.size(), (size_t)4);
-    UINT Wt = (UINT)((n ? 14 + n * 70 : 120) * s), Ht = (UINT)((tb.bottom - tb.top) * 0.86f);
+    UINT Wt = (UINT)((14 + n * 70) * s), Ht = (UINT)((tb.bottom - tb.top) * 0.86f);
     fmt::Canvas cv(Wt, Ht);
     if (!cv.rt) return;
     ID2D1RenderTarget* rt = cv.rt;
@@ -458,7 +459,6 @@ static void BatRenderDocked(Widget& wd, const RECT& tb, const std::vector<BatDev
     ui::Painter p(rt, g_dw, g_theme, tk, s);
     p.Fill(D2D1::RectF(0, 0, (float)Wt, (float)Ht), 8 * s, wd.hot || wd.open ? ui::Rgba(dk ? 0xFFFFFF : 0x000000, 0.08f) : ui::Rgba(0x000000, 0.006f));
     float cy = Ht / 2.0f, x = 10 * s;
-    if (!n) ClText(p, T(L"Sem aparelhos", L"No devices", L"Sin dispositivos"), D2D1::RectF(x, cy - 9 * s, (float)Wt - 6 * s, cy + 9 * s), 12, text2);
     for (size_t i = 0; i < n; ++i) {
         bool low = bat[i].pct <= 15;
         p.Feather(BatIcon(bat[i].name), D2D1::RectF(x, cy - 9 * s, x + 18 * s, cy + 9 * s), 17 * s, low ? hi : text2);
@@ -478,8 +478,13 @@ static void WidgetRenderInfo(int k) {
     std::vector<BatDev> bat;
     { std::lock_guard<std::mutex> lk(g_batMx); bat = g_bat; }
     RECT tb{};
+    if (wd.docked && bat.empty()) { wd.hot = 0; ShowWindow(wd.wnd, SW_HIDE); return; } // anexada sem aparelhos: some; a janela (e o relógio dela) continua viva
     bool docked = wd.docked && TaskbarRect(&tb);
-    if (docked && !wd.open) { BatRenderDocked(wd, tb, bat); return; }
+    if (docked && !wd.open) {
+        BatRenderDocked(wd, tb, bat);
+        if (!IsWindowVisible(wd.wnd)) SetWindowPos(wd.wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); // um aparelho conectou
+        return;
+    }
     const ui::Theme& th = g_theme;
     ClColors c = ClPalette(th);
     float s = GetDpiForWindow(wd.wnd) / 96.0f;
@@ -580,8 +585,7 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 2) { KillTimer(h, 2); WidgetRender(k); return 0; } // música: logo depois de um comando
         if (wp == 1) { // 1 s
             if (k == kWPerf) PerfSample();
-            static int batTick = 0;
-            if (k == kWBat && ++batTick % 60 == 0) BatRefresh(h);
+            if (k == kWBat) BatRefresh(h); // o relógio da bateria já é de 60 s (WidgetSetTimer)
             if (wd.docked && !wd.open) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             if (wd.open && wd.leaveAt && GetTickCount64() > wd.leaveAt) { wd.open = false; wd.leaveAt = 0; wd.hot = 0; wd.mode = 0; }
             // Programa em tela cheia (jogo, vídeo, a captura de tela do Windows): não redesenha, mas o relógio de 1 s
@@ -604,6 +608,7 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             static int tick = 0;
             if (!fullscreen && (k == kWPerf || k == kWMusic || wd.open || ++tick % 30 == 0)) WidgetRender(k); // disco: muda devagar
         }
+        if (wp == 4 && !g_batBusy) { KillTimer(h, 4); BatRefresh(h); } // aparelho conectou ou saiu (ocupado: tenta no próximo ciclo)
         if (wp == 3) WidgetRender(k); // música anexada: animação das barrinhas
         return 0;
     case WM_MOUSEMOVE: {
@@ -670,6 +675,9 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         WriteDword(WKeyXY(k, false).c_str(), (DWORD)wd.ax); WriteDword(WKeyXY(k, true).c_str(), (DWORD)wd.ay);
         return 0;
     }
+    case WM_DEVICECHANGE: // o Windows avisa várias vezes seguidas: lê uma vez, 2 s depois do último aviso
+        if (k == kWBat && wp == DBT_DEVNODES_CHANGED) SetTimer(h, 4, 2000, nullptr);
+        break;
     case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: case WM_DPICHANGED: WidgetRender(k); break;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -740,7 +748,7 @@ static void WidgetEnable(int k, bool on) {
     if (k == kWBat) BatRefresh(wd.wnd);
     if (k == kWMusic) g_music.Start(); // primeira leitura chega em até 1 s
     WidgetRender(k);
-    ShowWindow(wd.wnd, SW_SHOWNOACTIVATE);
+    if (k != kWBat || !wd.docked) ShowWindow(wd.wnd, SW_SHOWNOACTIVATE); // bateria anexada: WidgetRenderInfo mostra quando há aparelhos
     WidgetSetTimer(wd.wnd, k, true); // visible = true initially
     WidgetHooks();
 }
