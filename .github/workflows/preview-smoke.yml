@@ -20,6 +20,8 @@ jobs:
             build/cdr/libvizucdr.a
             build/pdfium
           key: cdr-pdfium-${{ hashFiles('build.sh', 'cdr/**') }}
+      # dist/ guarda instaladores antigos: sem apagar, o teste instalava a versão mais velha
+      - run: rm -f dist/Vizu_Setup_*_x64.exe
       - run: ./build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -83,12 +85,16 @@ jobs:
             } else { Write-Host "ok: $step" }
           }
           # -Wait esperaria também o Vizu que o instalador abre no fim; espera só o instalador
-          $installer = Get-ChildItem -Recurse -Filter 'Vizu_Setup_*_x64.exe' | Select-Object -First 1
+          $installers = @(Get-ChildItem -Recurse -Filter 'Vizu_Setup_*_x64.exe')
+          if ($installers.Count -ne 1) { Write-Host "::error::esperava 1 instalador, achei $($installers.Count): $($installers.Name)"; exit 1 }
+          $installer = $installers[0]
+          Write-Host "testando: $($installer.Name)"
           $setup = Start-Process $installer.FullName -ArgumentList '/S', '/update' -PassThru
           if (-not $setup.WaitForExit(60000)) { Write-Host '::error::instalador silencioso nao terminou em 60 s'; $failed = $true; Stacks $setup.ProcessName; Stop-Process -Id $setup.Id -Force }
           Get-ChildItem (Split-Path $exe) -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "instalado: $($_.Name) $($_.Length)" }
           Start-Sleep 8
           Check 'instalar e iniciar'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $installer.FullName).Hash) { Write-Host '::error::o Vizu instalado nao e o que acabou de ser compilado'; $failed = $true }
           # Configuracoes: abre com /settings, tira um print e confere que a janela existe e o Vizu continua aberto
           Add-Type -Namespace Win -Name Api -MemberDefinition @'
           [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, IntPtr title);

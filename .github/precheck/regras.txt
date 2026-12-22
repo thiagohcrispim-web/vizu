@@ -365,3 +365,9 @@ arquivos: Widgets.inc.h
 exigido: if \(k == kWDisk \|\| k == kWBat\) SetTimer\(h, 5, 400, nullptr\)
 motivo: o relógio de disco e bateria é de 60 s e era o único que fechava o cartão: ele ficava aberto até 1 minuto depois de o mouse sair. WM_MOUSELEAVE liga um timer próprio de 0,4 s
 origem: v20.0.0
+
+id: smoke-testa-o-build-atual
+arquivos: .github/workflows/preview-smoke.yml
+exigido: (?s)rm -f dist/Vizu_Setup_\*_x64\.exe.*run: \./build\.sh
+motivo: dist/ guarda instaladores de versões antigas. Sem apagá-los antes do build, o teste no Windows instalava o primeiro da lista (19.8.7) e passava sem testar o código novo
+origem: v20.0.0
