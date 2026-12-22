@@ -608,6 +608,10 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             static int tick = 0;
             if (!fullscreen && (k == kWPerf || k == kWMusic || wd.open || ++tick % 30 == 0)) WidgetRender(k); // disco: muda devagar
         }
+        if (wp == 5) { // disco e bateria: o mouse saiu há 0,4 s (se voltou, leaveAt está zerado)
+            KillTimer(h, 5);
+            if (wd.open && wd.leaveAt) { wd.open = false; wd.leaveAt = 0; wd.hot = 0; wd.mode = 0; WidgetRender(k); }
+        }
         if (wp == 4 && !g_batBusy) { KillTimer(h, 4); BatRefresh(h); } // aparelho conectou ou saiu (ocupado: tenta no próximo ciclo)
         if (wp == 3) WidgetRender(k); // música anexada: animação das barrinhas
         return 0;
@@ -634,7 +638,9 @@ static LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE: if (k == kWBat && wd.docked) { wd.hot = 0; WidgetRender(k); return 0; }
-        wd.leaveAt = GetTickCount64() + (wd.mode ? 2500 : 400); wd.hot = 0; return 0; // fecha com um respiro (mais longo no Otimizar)
+        wd.leaveAt = GetTickCount64() + (wd.mode ? 2500 : 400); wd.hot = 0;
+        if (k == kWDisk || k == kWBat) SetTimer(h, 5, 400, nullptr); // o relógio deles é de 60 s: fecha com um timer próprio
+        return 0; // fecha com um respiro (mais longo no Otimizar)
     case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, wd.hot ? IDC_HAND : IDC_ARROW)); return TRUE;
     case WM_LBUTTONDOWN: wd.pressed = true; wd.down = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; SetCapture(h); return 0;
     case WM_LBUTTONUP: {

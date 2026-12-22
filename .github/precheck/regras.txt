@@ -359,3 +359,9 @@ proibido: \+\+batTick % 60
 exigido: case WM_DEVICECHANGE:
 motivo: o relógio da bateria já é de 60 s; contar 60 toques fazia a leitura ser de hora em hora e a janela escondida demorava a voltar. Leia a cada toque e também quando o Windows avisar que um aparelho conectou
 origem: v20.0.0
+
+id: widget-fecha-ao-sair
+arquivos: Widgets.inc.h
+exigido: if \(k == kWDisk \|\| k == kWBat\) SetTimer\(h, 5, 400, nullptr\)
+motivo: o relógio de disco e bateria é de 60 s e era o único que fechava o cartão: ele ficava aberto até 1 minuto depois de o mouse sair. WM_MOUSELEAVE liga um timer próprio de 0,4 s
+origem: v20.0.0
