@@ -84,7 +84,7 @@ origem: v19.5.6
 
 id: avancado-com-secao-valida
 arquivos: Vizu.cpp
-proibido: advanced\(rows, (?!kSec(Conv|Time|Clean|Other|Sys|RainAdv)\b)
+proibido: advanced\(rows, (?!kSec(Conv|Time|Clean|Other|Sys|Ai)\b)
 motivo: advanced() recebe o índice da seção (kSec...), não um id de botão; um id grande lê fora de g_advOpen e o Avançado não abre (chuva na v19.5)
 origem: v19.5.6
 
