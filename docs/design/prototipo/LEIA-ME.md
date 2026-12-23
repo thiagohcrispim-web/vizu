@@ -53,7 +53,7 @@ Como o Direct2D reproduz o que é CSS no protótipo:
 - Luz que segue o cursor: pincel radial na posição do mouse, no preenchimento e na borda (`Painter::CursorLight`).
 - `transition`: `ui::Anim`, com valores que deslizam até o alvo (ease-out cubic-bezier(0.23, 1, 0.32, 1) nas entradas, ease-in-out no que já está na tela). Só roda enquanto algo anima e nunca com a janela oculta ou minimizada. Com "Mostrar animações no Windows" desligado, sobram só fades de até 150 ms.
 
-## Configurações novas e ilha no topo (proposta, aguardando aprovação)
+## Configurações novas e ilha no topo (aprovado em 23/12/2026)
 
 `Configuracoes-e-Ilha.html`: protótipo navegável em um arquivo só, sem internet (a fonte Inter vai embutida). O programa ainda não segue esta tela.
 
