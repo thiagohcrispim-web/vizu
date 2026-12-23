@@ -1,11 +1,20 @@
-// Island.inc.h - ilha no topo da tela, fechada: hora e data ou a atividade ao vivo (foco, compromisso ou música).
-// Protótipo aprovado: docs/design/prototipo/Configuracoes-e-Ilha.html. Aberta e recebendo arquivos: próximas etapas.
+// Island.inc.h - ilha no topo da tela. Fechada: hora e data ou a atividade ao vivo (foco, compromisso ou música).
+// Aberta (IslandOpen.inc.h): as abas Início, Música, Agenda, Arquivos e IA. Receber arquivos: próxima etapa.
+// Protótipo aprovado: docs/design/prototipo/Configuracoes-e-Ilha.html.
 // Incluído no Widgets.inc.h depois do MusicUi.inc.h (usa MusicPick, MusicCover e WidgetPresent).
 //
-// Registro: Island (0/1), IslandForm (0 Notch, 1 Pílula), IslandSize (80 a 120), IslandLive (0/1).
+// Registro: Island (0/1), IslandForm (0 Notch, 1 Pílula), IslandSize (80 a 120), IslandLive (0/1), IslandOpen (0 ao clicar, 1 ao passar o cursor).
 // São duas janelas: a de baixo só tem a sombra e deixa o clique passar; a de cima tem a ilha.
+// Tempos: 1 = a cada segundo, 2 = animação, 3 = abrir ao passar o cursor, 4 = fechar ao sair, 5 = resposta do player.
 
 enum { kIsNone, kIsClock, kIsFocus, kIsEvent, kIsMusic };
+// Valor que caminha até o alvo; mudar o alvo no meio continua de onde estava.
+struct IsTween {
+    enum { Linear, Out, Spring };
+    float from = 0, to = 0, cur = 0, dur = 0, delay = 0; double t0 = 0; int curve = 0; bool set = false;
+    float Get(float target, double now, float d, int c, float wait, bool* busy);
+};
+struct IsHit { D2D1_RECT_F r; int id; };
 struct Island {
     HWND wnd = nullptr, shadow = nullptr;
     ui::Anim an;
@@ -15,6 +24,15 @@ struct Island {
     std::wstring shadowDrawn;
     ULONGLONG playedAt = 0;         // última vez que a música estava tocando
     bool hidden = false;            // programa em tela cheia
+    // aberta
+    bool open = false;
+    double openT0 = 0, tabT0 = -1e9;
+    int tab = 0, tabFrom = 0, day = 0; // day: 0 = segunda desta semana
+    int hot = 0, press = 0, focus = 0; // ids de IslandOpen.inc.h (0 = nada); focus só pelo teclado
+    std::vector<IsHit> hits;
+    IsTween w, h, rad, seen, lensX, lensW; // seen: 0 fechada, 1 aberta
+    HWND before = nullptr;          // janela que estava na frente ao abrir
+    bool menu = false;
 };
 static Island g_is;
 
@@ -26,7 +44,7 @@ static bool IslandOnMonitor(HMONITOR m) { return g_is.wnd && m == MonitorFromPoi
 
 // O motor de música serve ao widget e à ilha: fica ligado enquanto um dos dois precisar.
 static void MusicSync() {
-    if (g_wd[kWMusic].wnd || (g_is.wnd && IslandLive())) g_music.Start();
+    if (g_wd[kWMusic].wnd || (g_is.wnd && (g_is.open || IslandLive()))) g_music.Start();
     else g_music.Stop();
 }
 
@@ -54,27 +72,111 @@ static ID2D1PathGeometry* IslandShape(ID2D1RenderTarget* rt, float l, float t, f
     return g;
 }
 
+// Sombra direto nos pixels: distância até o contorno arredondado, desfoque de 22 px, 10 px para baixo.
 static void IslandShadow(LONG px, LONG py, UINT Wt, UINT Ht, float w, float h, float top, float rad, float s) {
     const bool strong = g_theme.neon;
-    wchar_t sig[120]; swprintf(sig, 120, L"%ld %ld %u %u %.1f %.1f %.1f %d", px, py, Wt, Ht, w, h, top, (int)strong);
+    wchar_t sig[140]; swprintf(sig, 140, L"%ld %ld %u %u %.1f %.1f %.1f %.1f %d", px, py, Wt, Ht, w, h, top, rad, (int)strong);
     if (g_is.shadowDrawn == sig) return;
-    fmt::Canvas cv(Wt, Ht);
-    if (!cv.rt) return;
-    cv.rt->Clear(D2D1::ColorF(0, 0));
-    ui::Tokens tk = ui::MakeTokens(g_theme);
-    ui::Painter p(cv.rt, g_dw, g_theme, tk, s);
-    const int N = 30; // camadas concêntricas: a soma imita o desfoque de 22 px (mais peso no meio, some nas pontas)
-    const float cx = Wt / 2.0f, blur = 22 * s, dy = 10 * s;
-    for (int i = 0; i < N; ++i) {
-        float e = blur * (1 - 2.0f * i / (N - 1)); // de 22 px para fora até 22 px para dentro
-        if (w / 2 + e <= 0 || h / 2 + e <= 0) break;
-        p.Fill(D2D1::RectF(cx - w / 2 - e, top + dy - e, cx + w / 2 + e, top + dy + h + e), max(2.0f, rad + e), ui::Rgba(0x000000, (strong ? 0.8f : 0.32f) * 1.57f / N * sinf(3.14159f * (i + 0.5f) / N)));
+    BYTE* bits = nullptr;
+    HBITMAP bmp = fmt::CreateDib(Wt, Ht, &bits);
+    if (!bmp) return;
+    const float blur = 22 * s, cy = top + 10 * s + h / 2, peak = strong ? 140.0f : 70.0f;
+    BYTE lut[257]; for (int i = 0; i <= 256; ++i) lut[i] = (BYTE)(peak * (0.5f + 0.5f * cosf(3.14159f * i / 256)) + 0.5f);
+    for (UINT y = 0; y < Ht; ++y) {
+        const float dy = fabsf(y + 0.5f - cy) - (h / 2 - rad);
+        BYTE* row = bits + (size_t)y * Wt * 4;
+        for (UINT x = 0; x < (Wt + 1) / 2; ++x) { // simétrica: calcula meia linha
+            const float dx = w / 2 - (Wt / 2.0f - x - 0.5f), ex = rad - dx; // ex > 0: na faixa do canto
+            const float out = ex > 0 && dy > 0 ? sqrtf(ex * ex + dy * dy) - rad : max(ex, dy) - rad;
+            if (out >= blur) continue;
+            const BYTE a = lut[(int)(max(0.0f, min(1.0f, (out + blur) / (2 * blur))) * 256)];
+            row[x * 4 + 3] = a; row[(Wt - 1 - x) * 4 + 3] = a;
+        }
     }
-    HBITMAP bmp = nullptr;
-    if (FAILED(cv.Finish(&bmp)) || !bmp) return;
     Widget tmp; tmp.wnd = g_is.shadow;
     WidgetPresent(tmp, bmp, px, py, Wt, Ht);
     g_is.shadowDrawn = sig;
+}
+
+// O recorte do desenho é reto: enquanto a ilha muda de tamanho, o conteúdo passaria pelos cantos redondos. Apara nos pixels.
+static void IslandCorners(HBITMAP bmp, float l, float t, float r, float b, float rad, bool upper) {
+    BITMAP m = {};
+    if (!GetObjectW(bmp, sizeof(m), &m) || !m.bmBits) return;
+    GdiFlush();
+    const int n = (int)ceilf(rad) + 1;
+    for (int c = upper ? 0 : 2; c < 4; ++c) { // 0 e 1: em cima; 2 e 3: embaixo
+        const bool right = c & 1, low = c >= 2;
+        const float ox = right ? r - rad : l + rad, oy = low ? b - rad : t + rad;
+        const int x0 = (int)floorf(right ? ox : l), y0 = (int)floorf(low ? oy : t);
+        for (int y = max(0, y0); y < min((int)m.bmHeight, y0 + n); ++y)
+            for (int x = max(0, x0); x < min((int)m.bmWidth, x0 + n); ++x) {
+                const float dx = right ? x + 0.5f - ox : ox - x - 0.5f, dy = low ? y + 0.5f - oy : oy - y - 0.5f;
+                if (dx <= 0 || dy <= 0) continue;
+                const float k = rad + 0.5f - sqrtf(dx * dx + dy * dy);
+                if (k >= 1) continue;
+                BYTE* p = (BYTE*)m.bmBits + (size_t)y * m.bmWidthBytes + x * 4;
+                for (int i = 0; i < 4; ++i) p[i] = (BYTE)(p[i] * max(0.0f, k));
+            }
+    }
+}
+
+#include "IslandOpen.inc.h"
+
+float IsTween::Get(float target, double now, float d, int c, float wait, bool* busy) {
+    if (!set) { set = true; from = to = cur = target; dur = 0; return cur; }
+    if (to != target) { from = cur; to = target; t0 = now; dur = d; curve = c; delay = wait; }
+    const float k = dur > 0 ? (float)((now - t0 - delay) / dur) : 1;
+    if (k >= 1) return cur = to;
+    *busy = true;
+    const float e = k <= 0 ? 0 : curve == Out ? IsOut(k) : curve == Spring ? IsBezier(0.3f, 1.25f, 0.4f, 1, k) : k;
+    return cur = from + (to - from) * e;
+}
+
+// Abas, painel e engrenagem. cx = centro da ilha, W = largura aberta (px a 100 %).
+static void IslandDrawOpen(IsDraw& d, float cx, float top, float W, const media::Player* pl, bool* busy) {
+    Island& n = g_is;
+    ui::Painter& p = d.p;
+    const float s = d.s, x = cx - (W / 2 - 16) * s, R = cx + (W / 2 - 16) * s, all = d.a;
+    const double now = n.an.now;
+    const wchar_t* names[kIgCount] = {T(L"Início", L"Home", L"Inicio"), T(L"Música", L"Music", L"Música"), T(L"Agenda", L"Agenda", L"Agenda"), T(L"Arquivos", L"Files", L"Archivos"), T(L"IA", L"AI", L"IA")};
+    // ao abrir, as abas e o painel descem 8 px, um depois do outro
+    auto enter = [&](float wait) { float k = (float)((now - n.openT0 - wait) / 380); if (k < 1) *busy = true; return n.an.reduced ? 1.0f : IsOut(k); };
+    float k = enter(90), y = top + (12 - 8 * (1 - k)) * s;
+    d.a = all * k;
+    // abas
+    const bool names_ = W >= 600; // tela estreita: só os ícones
+    float tx[kIgCount], tw[kIgCount], q = x;
+    for (int i = 0; i < kIgCount; ++i) { tx[i] = q; tw[i] = (names_ ? 49 : 44) * s + (names_ ? p.Measure(names[i], 13, DWRITE_FONT_WEIGHT_MEDIUM) : 0); q += tw[i] + 2 * s; }
+    const float ld = n.an.reduced || !n.open ? 0.0f : 380.0f;
+    const float lx = n.lensX.Get((tx[n.tab] - x) / s, now, ld, IsTween::Spring, 0, busy) * s + x, lw = n.lensW.Get(tw[n.tab] / s, now, ld, IsTween::Spring, 0, busy) * s;
+    D2D1_RECT_F lens = D2D1::RectF(lx, y + 2 * s, lx + lw, y + 36 * s);
+    p.Neon(lens, 17 * s, 0.45f * d.a);
+    p.Fill(lens, 17 * s, d.k(d.c.acc));
+    for (int i = 0; i < kIgCount; ++i) {
+        const bool sel = i == n.tab;
+        D2D1_RECT_F r = D2D1::RectF(tx[i], y + 2 * s, tx[i] + tw[i], y + 36 * s);
+        const float hv = d.hit(kIhTab0 + i, r), on = n.an.Get(900 + i, sel ? 1.0f : 0.0f, 140);
+        if (!sel && hv > 0) p.Fill(r, 17 * s, d.k(d.c.card, hv));
+        const D2D1_COLOR_F col = ui::Mix(ui::Mix(d.c.text2, d.c.text, hv), d.c.onAcc, on);
+        d.icon(kIsIcon[i], r.left + (names_ ? 13 : 14) * s, y + 11 * s, 16, col);
+        if (names_) d.text(names[i], r.left + 36 * s, y + 2 * s, tw[i] - 40 * s, 34, 13, col, sel);
+        d.ring(kIhTab0 + i, r, 17 * s, 3.5f); // com folga: a aba escolhida já tem a cor do anel
+    }
+    D2D1_RECT_F g = D2D1::RectF(R - 32 * s, y + 3 * s, R, y + 35 * s);
+    const float hv = d.hit(kIhGear, g);
+    if (hv > 0) p.Fill(g, 16 * s, d.k(d.c.card2, hv));
+    d.icon("M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12", g.left + 7.5f * s, g.top + 7.5f * s, 17, ui::Mix(d.c.text2, d.c.text, hv));
+    d.ring(kIhGear, g, 16 * s);
+    // painel: o antigo sai para um lado e o novo entra pelo outro
+    k = enter(160); y = top + (62 - 8 * (1 - k)) * s;
+    const float pw = R - x, t = (float)(now - n.tabT0);
+    const int dir = n.tab > n.tabFrom ? 1 : -1;
+    const float slide = n.an.reduced ? 0 : 28 * s * dir;
+    const float ko = min(1.0f, t / (n.an.reduced ? 100 : 160)), kn = n.an.reduced ? min(1.0f, t / 150) : IsOut((t - 60) / 360);
+    if (t < 420) *busy = true;
+    if (ko < 1 && n.tabFrom != n.tab) { const bool lv = d.live; d.live = false; d.a = all * k * (1 - ko); IslandPanel(d, n.tabFrom, x - slide * ko, y, pw, pl); d.live = lv; }
+    d.a = all * k * kn;
+    IslandPanel(d, n.tab, x + slide * (1 - kn), y, pw, pl);
 }
 
 static void IslandRender(bool force) {
@@ -88,10 +190,10 @@ static void IslandRender(bool force) {
     const media::Player* pl = nullptr;
     SYSTEMTIME now; GetLocalTime(&now);
     wchar_t b[64];
+    if (IslandLive() || n.open || n.seen.cur > 0) { snap = g_music.Get(); pl = MusicPick(snap); }
     if (IslandLive()) {
         AgendaItem ev; LONGLONG mins = 0;
         const bool soon = g_clock.agendaOn && AgendaNext(&ev, &mins);
-        snap = g_music.Get(); pl = MusicPick(snap);
         if (pl && pl->playing()) n.playedAt = GetTickCount64();
         const bool music = pl && n.playedAt && GetTickCount64() - n.playedAt < 60000; // pausada: fica mais 1 minuto
         if (g_clock.on && g_clock.phase) {
@@ -109,33 +211,37 @@ static void IslandRender(bool force) {
     }
     if (kind == kIsClock) {
         swprintf(b, 64, L"%02d:%02d", now.wHour, now.wMinute); mid = b;
-        std::wstring d = WeekName(now.wDayOfWeek, true); // "QUA" vira "Qua"
-        if (d.size() > 1) CharLowerBuffW(&d[1], (DWORD)d.size() - 1);
-        right = d + L" " + std::to_wstring(now.wDay);
+        right = DayShort(now.wDayOfWeek) + L" " + std::to_wstring(now.wDay);
     }
     const bool playing = kind == kIsMusic && pl->playing();
     if (kind != n.kind) { n.kindT0 = n.kind == kIsNone ? -1e9 : n.an.now; n.kind = kind; }
 
-    // ---------- medidas ----------
-    const float s = GetDpiForWindow(n.wnd) / 96.0f * IslandSize() / 100.0f;
-    const bool pill = IslandPill();
-    const float w = n.an.Get(1, kind == kIsClock ? 184.0f : 272.0f, 300, false, true) * s, h = 34 * s;
-    const float in = n.an.reduced ? min(1.0f, (float)((n.an.now - n.kindT0) / 150)) : max(0.0f, min(1.0f, (float)((n.an.now - n.kindT0 - 90) / 240)));
-    const bool moving = n.an.busy || in < 1;
-    const bool bars = playing && !n.an.reduced; // as barrinhas andam
-    if (moving || bars) SetTimer(n.wnd, 2, moving ? 15 : 40, nullptr);
-    else KillTimer(n.wnd, 2); // parado: só o relógio de 1 s
-
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    // ---------- medidas ----------
+    const float s = GetDpiForWindow(n.wnd) / 96.0f * IslandSize() / 100.0f;
+    const bool pill = IslandPill(), red = n.an.reduced;
+    const float openW = min(640.0f, (mi.rcWork.right - mi.rcWork.left) / s - 40);
+    bool moving = false;
+    const float ds = red ? 0.0f : n.open ? 480.0f : 300.0f; const int cv_ = n.open ? IsTween::Spring : IsTween::Out;
+    const float w = n.w.Get(n.open ? openW : kind == kIsClock ? 184.0f : 272.0f, n.an.now, ds, cv_, 0, &moving) * s;
+    const float h = n.h.Get(n.open ? 78 + IslandPanelH(n.tab, pl != nullptr) : 34.0f, n.an.now, ds, cv_, 0, &moving) * s;
+    const float rad = min(h / 2, n.rad.Get(n.open ? 30.0f : pill ? 17.0f : 15.0f, n.an.now, ds, IsTween::Out, 0, &moving) * s);
+    const float seen = n.seen.Get(n.open ? 1.0f : 0.0f, n.an.now, red ? 150.0f : 330.0f, IsTween::Linear, 0, &moving); // 0-0,36: uma camada sai; 0,28-1: a outra entra
+    const float aOpen = red ? seen : n.open ? max(0.0f, (seen - 0.28f) / 0.72f) : max(0.0f, (seen - 0.64f) / 0.36f);
+    const float aLive = red ? 1 - seen : n.open ? max(0.0f, 1 - seen / 0.36f) : max(0.0f, (0.72f - seen) / 0.72f);
+    const float in = aLive * (red ? min(1.0f, (float)((n.an.now - n.kindT0) / 150)) : max(0.0f, min(1.0f, (float)((n.an.now - n.kindT0 - 90) / 240))));
+    if (!n.open && n.an.now - n.kindT0 < 330) moving = true;
+    const bool closed = !n.open && seen <= 0;
+    const bool bars = !red && (closed ? playing : n.tab == kIgMusic && pl && pl->playing()); // as barrinhas andam
     std::wstring sig = std::to_wstring(kind) + L"|" + mid + L"|" + right + L"|" + std::to_wstring((int)pill) + std::to_wstring((int)playing) + L"|" + std::to_wstring(s)
         + L"|" + std::to_wstring(mi.rcWork.left + mi.rcWork.right) + L"," + std::to_wstring(mi.rcWork.top) + L"|" + std::to_wstring((size_t)(pl ? pl->cover.get() : nullptr));
-    if (!force && !moving && !bars && sig == n.drawn) return;
-    n.drawn = moving ? L"" : sig;
+    if (!force && closed && !moving && !bars && sig == n.drawn) { KillTimer(n.wnd, 2); return; } // parada: só o relógio de 1 s
+    n.drawn = moving || !closed ? L"" : sig;
 
-    // ---------- desenho (janela de tamanho fixo: só a ilha dentro dela muda de largura) ----------
+    // ---------- desenho (a largura da janela é sempre par: o centro não treme durante a animação) ----------
     const float mx = 36 * s, top = pill ? 10 * s : 0;
-    const UINT Wt = (UINT)ceilf(272 * s + 2 * mx), Ht = (UINT)ceilf(top + h + 34 * s);
+    const UINT Wt = ((UINT)ceilf(w + 2 * mx) + 1) & ~1u, Ht = (UINT)ceilf(top + h + 34 * s);
     fmt::Canvas cv(Wt, Ht);
     if (!cv.rt) return;
     ID2D1RenderTarget* rt = cv.rt;
@@ -145,9 +251,10 @@ static void IslandRender(bool force) {
     ui::Tokens tk = ui::MakeTokens(th);
     ui::g_tokens = tk;
     ui::Painter p(rt, g_dw, th, tk, s);
-    const D2D1_COLOR_F bg = ui::Rgba(th.neon ? 0x0E0F12 : th.classic ? 0x1B1E23 : th.dark ? 0x17171A : 0xFFFFFF);
+    const IsColors col = IslandColors(th);
+    const D2D1_COLOR_F bg = col.bg;
     const D2D1_COLOR_F edge = th.neon ? ui::Rgba(0xFFFFFF, 0.55f) : th.dark ? ui::Rgba(0xFFFFFF, 0.28f) : ui::Rgba(0x000000, 0.40f);
-    const float l = (Wt - w) / 2, r = l + w, bot = top + h, rad = (pill ? 17 : 15) * s;
+    const float l = (Wt - w) / 2, r = l + w, bot = top + h;
     if (pill) { D2D1_RECT_F q = D2D1::RectF(l, top, r, bot); p.Fill(q, rad, bg); p.Stroke(q, rad, edge, 0.8f * s); }
     else if (ID2D1PathGeometry* g = IslandShape(rt, l, 0, r, bot, rad, 12 * s)) {
         ID2D1SolidColorBrush* br = nullptr;
@@ -164,38 +271,42 @@ static void IslandRender(bool force) {
         }
         if (lb) { p.FillBrush(D2D1::RectF(l + w * 0.12f, bot - 1 * s, r - w * 0.12f, bot), 0, lb); lb->Release(); }
     }
+    n.hits.clear();
+    rt->PushAxisAlignedClip(D2D1::RectF(l, top, r, bot), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    if (aOpen > 0) { IsDraw d{p, col, s, aOpen, n.open}; IslandDrawOpen(d, Wt / 2.0f, top, openW, pl, &moving); }
+    if (in > 0) {
     D2D1_COLOR_F text = th.text, text2 = th.text2, acc = th.accent, dot = ui::Rgba(0xFF6633);
     text.a *= in; text2.a *= in; acc.a *= in; dot.a *= in;
-    const float cy = top + h / 2;
+    const float bh = min(h, 34 * s), cy = top + bh / 2, lb = top + bh; // a linha fechada fica no alto enquanto a ilha cresce
     float x0 = l + 14 * s, x1 = r - 14 * s; // o texto do meio fica entre o que há dos dois lados
     if (kind == kIsClock) { p.Fill(D2D1::RectF(x0, cy - 3 * s, x0 + 7 * s, cy + 3 * s), 3 * s, dot); x0 += 7 * s; }
     else if (kind == kIsMusic) {
         D2D1_RECT_F q = D2D1::RectF(x0, cy - 11 * s, x0 + 22 * s, cy + 11 * s);
-        if (in > 0.5f) MusicCover(p, *pl, q, 4.8f * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.12f), text);
+        MusicCover(p, *pl, q, 4.8f * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.12f * in), text, in);
         x0 += 22 * s;
     } else {
         p.Feather(kind == kIsFocus ? "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0"
-                                   : "M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18",
-                  D2D1::RectF(x0, top, x0 + 17 * s, bot), 16.5f * s, text, 1.8f);
+                                   : kIsIcon[kIgAgenda],
+                  D2D1::RectF(x0, top, x0 + 17 * s, lb), 16.5f * s, text, 1.8f);
         x0 += 17 * s;
     }
     if (kind == kIsMusic) { // barrinhas: só andam tocando e com as animações do Windows ligadas
         x1 -= 16 * s;
-        for (int i = 0; i < 4; ++i) {
-            static const float ph[4] = {0, 500, 250, 700};
-            double k = fmod(n.an.now + ph[i], 1800.0) / 900.0; if (k > 1) k = 2 - k;
-            float hh = 14 * s * (playing ? n.an.reduced ? 0.65f : 0.3f + 0.7f * (float)(k * k * (3 - 2 * k)) : 0.3f), bx = x1 + i * 4.5f * s;
-            p.Fill(D2D1::RectF(bx, cy - hh / 2, bx + 2.5f * s, cy + hh / 2), 1.2f * s, playing ? acc : text2);
-        }
+        IslandBars(p, x1, cy, s, playing, acc, text2);
     } else {
         const auto wt = kind == kIsClock ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_MEDIUM;
         float rw = p.Measure(right, 12.5f, wt) + 1 * s;
-        p.Text(right, D2D1::RectF(x1 - rw, top, x1 + 1 * s, bot), 12.5f, kind == kIsClock ? text2 : text, wt, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        p.Text(right, D2D1::RectF(x1 - rw, top, x1 + 1 * s, lb), 12.5f, kind == kIsClock ? text2 : text, wt, DWRITE_TEXT_ALIGNMENT_TRAILING);
         x1 -= rw;
     }
-    p.Text(mid, D2D1::RectF(x0 + 10 * s, top, x1 - 10 * s, bot), 12.5f, text, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+    p.Text(mid, D2D1::RectF(x0 + 10 * s, top, x1 - 10 * s, lb), 12.5f, text, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    rt->PopAxisAlignedClip();
+    if (moving || n.an.busy || bars) SetTimer(n.wnd, 2, moving || n.an.busy ? 15 : closed ? 40 : 66, nullptr);
+    else KillTimer(n.wnd, 2);
     HBITMAP bmp = nullptr;
     if (FAILED(cv.Finish(&bmp)) || !bmp) return;
+    if (moving && aOpen > 0) IslandCorners(bmp, l, top, r, bot, rad, pill);
     const LONG px = (mi.rcWork.left + mi.rcWork.right) / 2 - (LONG)Wt / 2, py = mi.rcWork.top;
     IslandShadow(px, py, Wt, Ht, w, h, top, rad, s);
     Widget tmp; tmp.wnd = n.wnd;
@@ -208,26 +319,157 @@ static void IslandVisible() {
     bool hide = FullscreenOn(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
     if (hide == n.hidden) return;
     n.hidden = hide;
+    if (hide) { n.open = false; n.w.set = n.h.set = n.rad.set = n.seen.set = false; n.seen.cur = 0; }
     if (hide) { KillTimer(n.wnd, 2); ShowWindow(n.wnd, SW_HIDE); ShowWindow(n.shadow, SW_HIDE); return; }
     IslandRender(true);
     for (HWND w : {n.shadow, n.wnd}) SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+// ---------- abrir, fechar e trocar de aba ----------
+
+static void OpenSettingsWidgets(); // Vizu.cpp
+
+// front: traz para a frente (abriu com clique), para o teclado funcionar e um clique fora fechar.
+static void IslandSetOpen(bool open, bool front = false) {
+    Island& n = g_is;
+    if (!n.wnd || n.hidden || n.open == open) return;
+    KillTimer(n.wnd, 3); KillTimer(n.wnd, 4);
+    n.open = open; n.hot = n.press = n.focus = 0;
+    if (open) {
+        SYSTEMTIME t; GetLocalTime(&t);
+        n.day = (DayOfWeek(t) + 6) % 7; // hoje
+        n.openT0 = ui::NowMs(); n.tabT0 = -1e9; n.tabFrom = n.tab;
+        n.lensX.set = n.lensW.set = false;
+        n.before = GetForegroundWindow();
+        MusicSync();
+        IslandRead(true);
+        for (HWND w : {n.shadow, n.wnd}) SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (front) SetForegroundWindow(n.wnd);
+    } else if (GetForegroundWindow() == n.wnd && IsWindow(n.before)) SetForegroundWindow(n.before); // devolve o foco (o motor de música para depois, no tempo 1)
+    IslandRender(true);
+}
+static void IslandTab(int tab) {
+    Island& n = g_is;
+    if (tab == n.tab || tab < 0 || tab >= kIgCount) return;
+    n.tabFrom = n.tab; n.tab = tab; n.tabT0 = ui::NowMs();
+    if (tab == kIgAi) IslandRead(false);
+    IslandRender(true);
+}
+static void IslandAct(int id, float x) { // x: onde clicou (só a barra de posição usa)
+    Island& n = g_is;
+    if (id >= kIhTab0 && id < kIhTab0 + kIgCount) { IslandTab(id - kIhTab0); return; }
+    if (id >= kIhDay0 && id < kIhDay0 + 7) { n.day = id - kIhDay0; IslandRender(true); return; }
+    switch (id) {
+    case kIhToAgenda: IslandTab(kIgAgenda); return;
+    case kIhToMusic: IslandTab(kIgMusic); return;
+    case kIhGear: IslandSetOpen(false); OpenSettingsWidgets(); return;
+    case kIhEvent: { // abre no dia escolhido aqui
+        const SYSTEMTIME d = IslandWeekDay(n.day);
+        IslandSetOpen(false); OpenAgendaWindow();
+        g_ag.day = d;
+        if (g_ag.editIdx < 0) { wchar_t b[16]; swprintf(b, 16, L"%02d/%02d", d.wDay, d.wMonth); g_ag.f[1] = b; }
+        InvalidateRect(g_ag.wnd, nullptr, FALSE);
+        return;
+    }
+    case kIhSign: IslandSetOpen(false); ClaudeInstallAndLogin(); return;
+    }
+    media::Snapshot snap = g_music.Get();
+    const media::Player* pl = MusicPick(snap);
+    if (!pl) return;
+    if (id == kIhPrev) g_music.Prev(pl->app);
+    else if (id == kIhNext) g_music.Next(pl->app);
+    else if (id == kIhPlay) { if (pl->can.toggle) g_music.Toggle(pl->app); else if (pl->playing()) g_music.Pause(pl->app); else g_music.Play(pl->app); }
+    else if (id == kIhSeek) for (const IsHit& h : n.hits) if (h.id == id) g_music.Seek((INT64)(max(0.0f, min(1.0f, (x - h.r.left) / max(1.0f, h.r.right - h.r.left))) * pl->duration), pl->app);
+    SetTimer(n.wnd, 5, 400, nullptr); // redesenha logo que o player responder
+}
+static int IslandHit(POINT pt) {
+    for (const IsHit& h : g_is.hits) if (ui::Hit(h.r, pt)) return h.id;
+    return 0;
+}
+static void IslandKey(WPARAM k) {
+    Island& n = g_is;
+    const bool onTab = !n.focus || (n.focus >= kIhTab0 && n.focus < kIhTab0 + kIgCount), onDay = n.focus >= kIhDay0 && n.focus < kIhDay0 + 7;
+    const int step = k == VK_LEFT ? -1 : 1;
+    if (k == VK_ESCAPE) { IslandSetOpen(false); return; }
+    if (k == VK_TAB) { // só a aba escolhida entra na ordem; as setas trocam de aba
+        std::vector<int> ids;
+        for (const IsHit& h : n.hits) if (h.id != kIhSeek && (h.id >= kIhTab0 + kIgCount || h.id == kIhTab0 + n.tab)) ids.push_back(h.id);
+        if (ids.empty()) return;
+        const int c = (int)ids.size(), back = GetKeyState(VK_SHIFT) < 0;
+        int i = (int)(std::find(ids.begin(), ids.end(), n.focus) - ids.begin());
+        n.focus = ids[i == c ? (back ? c - 1 : 0) : (i + (back ? c - 1 : 1)) % c];
+    } else if (k == VK_LEFT || k == VK_RIGHT) {
+        if (onTab) { const int to = (n.tab + step + kIgCount) % kIgCount; n.focus = kIhTab0 + to; IslandTab(to); }
+        else if (onDay) { n.day = (n.focus - kIhDay0 + step + 7) % 7; n.focus = kIhDay0 + n.day; }
+    } else if ((k == VK_RETURN || k == VK_SPACE) && n.focus) { IslandAct(n.focus, 0); return; }
+    else return;
+    IslandRender(true);
 }
 
 static void IslandEnable(bool on);
 static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (h != g_is.wnd) return DefWindowProcW(h, msg, wp, lp);
     switch (msg) {
-    case WM_TIMER: if (wp == 1) IslandVisible(); IslandRender(false); return 0;
-    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE;
+    case WM_TIMER: {
+        Island& n = g_is;
+        if (wp == 1) {
+            IslandVisible();
+            if (n.open) {
+                IslandRead(false);
+                // o Windows pode negar a frente ao abrir: aí um clique fora não avisa, e quem fecha é este tempo
+                POINT c; GetCursorPos(&c);
+                if (!n.menu && !IslandHover() && GetForegroundWindow() != h && WindowFromPoint(c) != h && ui::NowMs() - n.openT0 > 1500) IslandSetOpen(false);
+            } else if (n.seen.cur <= 0) MusicSync();
+        } else if (wp == 3 || wp == 4) {
+            KillTimer(h, wp);
+            POINT c; GetCursorPos(&c);
+            const bool over = WindowFromPoint(c) == h;
+            if (wp == 3 ? over : !over && !n.menu) IslandSetOpen(wp == 3);
+            return 0;
+        } else if (wp == 5) KillTimer(h, 5);
+        IslandRender(wp == 5);
+        return 0;
+    }
+    case WM_APP + 71: IslandRead(false); IslandRender(false); return 0; // bateria ou uso de IA lidos
+    case WM_MOUSEMOVE: {
+        Island& n = g_is;
+        TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te);
+        KillTimer(h, 4);
+        if (!n.open) { if (IslandHover() && !n.menu) SetTimer(h, 3, 150, nullptr); return 0; }
+        const int hot = IslandHit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (hot != n.hot) { n.hot = hot; IslandRender(true); }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        KillTimer(h, 3);
+        if (g_is.open && IslandHover()) SetTimer(h, 4, 400, nullptr);
+        if (g_is.hot) { g_is.hot = 0; IslandRender(true); }
+        return 0;
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE; // quem decide a frente é IslandSetOpen
+    case WM_LBUTTONDOWN: g_is.press = g_is.open ? IslandHit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}) : -1; return 0; // -1: a ilha fechada
+    case WM_LBUTTONUP: {
+        Island& n = g_is;
+        const int was = n.press; n.press = 0;
+        if (!n.open) { if (was == -1) IslandSetOpen(true, true); return 0; }
+        const int id = IslandHit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (n.focus) { n.focus = 0; IslandRender(true); }
+        if (id && id == was) IslandAct(id, (float)GET_X_LPARAM(lp));
+        return 0;
+    }
+    case WM_KEYDOWN: if (g_is.open) { IslandKey(wp); return 0; } break;
+    case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE && !g_is.menu) IslandSetOpen(false); return 0;
+    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, !g_is.open || g_is.hot ? IDC_HAND : IDC_ARROW)); return TRUE;
     case WM_RBUTTONUP: {
         POINT pt; GetCursorPos(&pt);
         HMENU m = CreatePopupMenu();
         AppendMenuW(m, MF_STRING, 1, T(L"Configurações", L"Settings", L"Configuración"));
         AppendMenuW(m, MF_STRING, 2, T(L"Ocultar a ilha", L"Hide the island", L"Ocultar la isla"));
+        g_is.menu = true;
         SetForegroundWindow(h);
         int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);
+        g_is.menu = false;
         DestroyMenu(m);
-        if (cmd == 1) OpenSettings();
+        if (cmd == 1) { IslandSetOpen(false); OpenSettingsWidgets(); }
         else if (cmd == 2) { WriteDword(L"Island", 0); PostMessageW(h, WM_APP + 70, 0, 0); } // fecha fora do laço do menu
         return 0;
     }

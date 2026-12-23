@@ -62,7 +62,7 @@ static void MusicGlyph(ui::Painter& p, int kind, float cx, float cy, float d, D2
 }
 
 // Capa com cantos arredondados; sem capa, um quadrado com uma nota musical.
-static void MusicCover(ui::Painter& p, const media::Player& pl, D2D1_RECT_F r, float rad, D2D1_COLOR_F empty, D2D1_COLOR_F icon) {
+static void MusicCover(ui::Painter& p, const media::Player& pl, D2D1_RECT_F r, float rad, D2D1_COLOR_F empty, D2D1_COLOR_F icon, float alpha = 1) {
     ID2D1Bitmap* bmp = nullptr;
     ID2D1BitmapBrush* br = nullptr;
     if (pl.cover && pl.cover->w && pl.cover->h &&
@@ -75,6 +75,7 @@ static void MusicCover(ui::Painter& p, const media::Player& pl, D2D1_RECT_F r, f
         float ox = r.left + (rw - pl.cover->w * sc) / 2, oy = r.top + (rh - pl.cover->h * sc) / 2;
         br->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc) * D2D1::Matrix3x2F::Translation(ox, oy));
         br->SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        br->SetOpacity(alpha);
         p.FillBrush(r, rad, br);
     } else {
         p.Fill(r, rad, empty);

@@ -2885,7 +2885,7 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        // WallEngine (v19.8): WallClock e Calendário no fundo
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
-       kTogIsle, kIsleForm0, kIsleForm1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, // ilha no topo
+       kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, // ilha no topo
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63 };
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
@@ -3327,6 +3327,7 @@ static void SettingsActionImpl(int id) {
     case kTogPerfW: WriteDword(L"PerfWidget", !WidgetOn(kWPerf)); WidgetEnable(kWPerf, WidgetOn(kWPerf)); return;
     case kTogIsle: WriteDword(L"Island", !IslandOn()); IslandEnable(IslandOn()); return;
     case kIsleForm0: case kIsleForm1: WriteDword(L"IslandForm", (DWORD)(id - kIsleForm0)); IslandRender(true); return;
+    case kIsleOpen0: case kIsleOpen1: WriteDword(L"IslandOpen", (DWORD)(id - kIsleOpen0)); return;
     case kTogIsleLive: WriteDword(L"IslandLive", !IslandLive()); IslandEnable(IslandOn()); return;
     case kTogAiW: WriteDword(L"AiWidget", !WidgetOn(kWAi)); WidgetEnable(kWAi, WidgetOn(kWAi)); return;
     case kTogBatW: WriteDword(L"BatWidget", !WidgetOn(kWBat)); WidgetEnable(kWBat, WidgetOn(kWBat)); return;
@@ -3521,6 +3522,7 @@ static std::vector<SIdx> SearchIndex() {
         {kPgRelogio, T(L"Foco (Pomodoro)", L"Focus (Pomodoro)", L"Foco (Pomodoro)"), nullptr},
         {kPgWidgets, T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), nullptr},
         {kPgWidgets, T(L"Formato da ilha", L"Island shape", L"Forma de la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
+        {kPgWidgets, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr},
         {kPgWidgets, T(L"Desempenho", L"Performance", L"Rendimiento"), nullptr},
@@ -4113,7 +4115,7 @@ static void PaintSettings(HWND h) {
     const bool wDisk = WidgetOn(kWDisk), wAi = WidgetOn(kWAi), wBat = WidgetOn(kWBat), wMusic = WidgetOn(kWMusic);
     const bool isle = IslandOn();
     rows = {
-        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar a ilha", L"Show the island", L"Mostrar la isla"), T(L"Hora, música, foco e próximo compromisso no topo da tela", L"Time, music, focus and next appointment at the top of the screen", L"Hora, música, foco y próxima cita en la parte superior de la pantalla")); rtoggle(kTogIsle, r, isle); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar a ilha", L"Show the island", L"Mostrar la isla"), T(L"Hora, música, agenda, foco e uso de IA no topo da tela", L"Time, music, agenda, focus and AI usage at the top of the screen", L"Hora, música, agenda, foco y uso de IA en la parte superior de la pantalla")); rtoggle(kTogIsle, r, isle); }},
         dep(isle, {150 * s, 0, [&](D2D1_RECT_F r) { // formato: dois cartões com miniatura
             const float gap = 12 * s, cw = (r.right - r.left - 32 * s - gap) / 2;
             const wchar_t* names[2] = {L"Notch", T(L"Pílula", L"Pill", L"Píldora")};
@@ -4137,8 +4139,9 @@ static void PaintSettings(HWND h) {
                 p.Text(names[i], D2D1::RectF(q.left, f.bottom + 2 * s, q.right, q.bottom - 2 * s), 12.5f, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
         }}),
-        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), nullptr); rstep(r, kIsleSizeMinus, kIsleSizePlus, std::to_wstring(IslandSize()) + L"%"); }}),
-        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"A ilha mostra a música, o foco ou o próximo compromisso", L"The island shows the music, the focus timer or the next appointment", L"La isla muestra la música, el foco o la próxima cita")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), nullptr); rseg(r, 0, {T(L"Ao clicar", L"On click", L"Al hacer clic"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor")}, IslandHover() ? 1 : 0, kIsleOpen0); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Vale para a ilha fechada e para a aberta", L"Applies to the closed and the open island", L"Vale para la isla cerrada y para la abierta")); rstep(r, kIsleSizeMinus, kIsleSizePlus, std::to_wstring(IslandSize()) + L"%"); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Fechada, a ilha mostra a música, o foco ou o próximo compromisso", L"When closed, the island shows the music, the focus timer or the next appointment", L"Cerrada, la isla muestra la música, el foco o la próxima cita")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
     };
     drawSection(T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), rows);
     struct WCard { int id, w; const wchar_t* name; const wchar_t* tip; };
@@ -4785,6 +4788,11 @@ static void OpenSettings() {
     g_setAnim.Start(kSetOpenKey, 0, 1, 220); // entra com fade + escala 0,98 -> 1
     ShowWindow(g_settingsWnd, SW_SHOW);
     SetForegroundWindow(g_settingsWnd);
+}
+static void OpenSettingsWidgets() { // pela ilha: direto na página dos ajustes dela
+    g_setNav = kPgWidgets; g_setPage = 0; g_setScroll = 0; g_setQuery.clear(); g_searchFocus = false; g_pageT0 = ui::NowMs();
+    OpenSettings();
+    InvalidateRect(g_settingsWnd, nullptr, FALSE);
 }
 
 // Fecha as Configurações com fade + escala (~150 ms); a janela some de verdade no fim (WM_CLOSE com wp = 1).
