@@ -217,6 +217,7 @@ static void WidgetPresent(Widget& wd, HBITMAP bmp, LONG px, LONG py, UINT Wt, UI
 static void WidgetEnable(int k, bool on);
 #include "AiNotch.inc.h"
 #include "MusicUi.inc.h"
+#include "Island.inc.h"
 
 // Desempenho anexado à barra de tarefas: cabe na altura dela e segue a cor dela, como o relógio anexado.
 static void WidgetRenderDocked(Widget& wd, const RECT& tb) {
@@ -563,7 +564,7 @@ static void WidgetMenu(int k, POINT pt) {
     else if (cmd == kHide) { WriteDword(WKey(k), 0); PostMessageW(g_wd[k].wnd, WM_APP + 70, k, 0); } // fecha fora do laço do menu
 }
 
-static void WidgetsRenderAll() { for (int k = 0; k < kWCount; ++k) WidgetRender(k); }
+static void WidgetsRenderAll() { for (int k = 0; k < kWCount; ++k) WidgetRender(k); IslandRender(true); }
 
 // ---------- janela ----------
 
@@ -713,7 +714,7 @@ static void WidgetSetTimer(HWND h, int k, bool visible) {
 static void WidgetEnable(int k, bool on) {
     if (k == kWAi) { NotchEnable(on && !g_lite); return; }
     Widget& wd = g_wd[k];
-    if (!on || g_lite) { if (wd.wnd) { KillTimer(wd.wnd, 1); KillTimer(wd.wnd, 3); DestroyWindow(wd.wnd); wd.wnd = nullptr; } wd.docked = false; if (k == kWMusic) g_music.Stop(); WidgetHooks(); return; }
+    if (!on || g_lite) { if (wd.wnd) { KillTimer(wd.wnd, 1); KillTimer(wd.wnd, 3); DestroyWindow(wd.wnd); wd.wnd = nullptr; } wd.docked = false; if (k == kWMusic) MusicSync(); WidgetHooks(); return; }
     if (wd.wnd) { WidgetRender(k); return; }
     static bool reg = false;
     if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = WidgetProc; wc.hInstance = g_inst; wc.lpszClassName = L"VizuWidget"; RegisterClassW(&wc); reg = true; }
@@ -738,7 +739,7 @@ static void WidgetEnable(int k, bool on) {
     }
     if (k == kWPerf) PerfSample();
     if (k == kWBat) BatRefresh(wd.wnd);
-    if (k == kWMusic) g_music.Start(); // primeira leitura chega em até 1 s
+    if (k == kWMusic) MusicSync(); // primeira leitura chega em até 1 s
     WidgetRender(k);
     ShowWindow(wd.wnd, SW_SHOWNOACTIVATE);
     WidgetSetTimer(wd.wnd, k, true); // visible = true initially
@@ -753,4 +754,4 @@ static void WidgetDock(int k, bool on) {
     WidgetEnable(k, false); WidgetEnable(k, true); // recria na posição certa
 }
 
-static void WidgetsStart() { for (int k = 0; k < kWCount; ++k) WidgetEnable(k, WidgetOn(k)); }
+static void WidgetsStart() { for (int k = 0; k < kWCount; ++k) WidgetEnable(k, WidgetOn(k)); IslandEnable(IslandOn()); }

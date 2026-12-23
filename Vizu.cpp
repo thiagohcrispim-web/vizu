@@ -2885,6 +2885,7 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        // WallEngine (v19.8): WallClock e Calendário no fundo
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
+       kTogIsle, kIsleForm0, kIsleForm1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, // ilha no topo
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63 };
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
@@ -3061,6 +3062,7 @@ static void ApplyPreset(int pr) {
         WriteDword(L"OcrOn", 1); WriteDword(L"ClockOcr", full); WriteDword(L"ClockChat", full); WriteDword(L"ClockRec", full);
         WriteDword(L"CleanRecycle", 0); // Lixeira fora da análise nos dois presets
         for (int k : {kWDisk, kWPerf, kWAi, kWBat, kWMusic}) if (WidgetOn(k)) { WriteDword(WKey(k), 0); WidgetEnable(k, false); }
+        if (IslandOn()) { WriteDword(L"Island", 0); IslandEnable(false); }
         if (!g_lite && g_clock.time != full) { if (!full && g_clock.docked) ClockDock(false); ClockEnable(full); }
         RegisterGlobalHotkeys();
         ClockRender();
@@ -3085,7 +3087,7 @@ static bool PresetOption(int id) {
     switch (id) {
     case kTogSpace: case kTogPicker: case kTogAlt: case kDelayMinus: case kDelayPlus: case kDpi72: case kDpi300: case kPdfSmall: case kPdfRaw:
     case kVecText: case kVecCurves: case kQualMinus: case kQualPlus: case kWebpMinus: case kWebpPlus: case kClockOn: case kTheftOn: case kFocoOn:
-    case kAgendaOn: case kTogClockClean: case kTogTempDel: case kTogCleanBin: case kTogDiskW: case kTogPerfW: case kTogAiW: case kTogBatW: case kOcrOn: case kTogOcrBtn: case kTogChat: case kTogRecBtn:
+    case kAgendaOn: case kTogClockClean: case kTogTempDel: case kTogCleanBin: case kTogDiskW: case kTogPerfW: case kTogAiW: case kTogBatW: case kTogIsle: case kOcrOn: case kTogOcrBtn: case kTogChat: case kTogRecBtn:
     case kTogAuto: case kTogTray: case kTogUpdate: return true;
     default: return false;
     }
@@ -3173,7 +3175,7 @@ struct SliderDef { int id, lo, hi, step; };
 static bool SliderFor(int id, SliderDef& d) {
     static const SliderDef k[] = {{kDelayMinus, 150, 3000, 50}, {kQualMinus, 50, 100, 1}, {kWebpMinus, 30, 100, 5}, {kDiskLimMinus, 5, 30, 5}, {kAiWarnMinus, 5, 90, 5},
         {kAiCritMinus, 10, 100, 5}, {kWcOpMinus, 10, 100, 10}, {kWcSizeMinus, 1, 100, 5}, {kCalOpMinus, 0, 90, 5}, {kEyeSizeMinus, 30, 100, 10},
-        {kRainOpacityMinus, 5, 60, 5}, {kRainCycleMinus, 10, 40, 5}, {kRainHeadMinus, 0, 60, 5}};
+        {kRainOpacityMinus, 5, 60, 5}, {kRainCycleMinus, 10, 40, 5}, {kRainHeadMinus, 0, 60, 5}, {kIsleSizeMinus, 80, 120, 5}};
     for (const SliderDef& e : k) if (id == e.id || id == e.id + 1) {
         d = e;
         return true;
@@ -3194,6 +3196,7 @@ static int SliderGet(int id) {
     case kEyeSizeMinus: return (int)g_cfg.eyeSize;
     case kRainOpacityMinus: return (int)g_cfg.rainOpacity;
     case kRainCycleMinus: return (int)g_cfg.rainCycleMs / 1000;
+    case kIsleSizeMinus: return IslandSize();
     default: return (int)g_cfg.rainHeadRatio;
     }
 }
@@ -3213,6 +3216,7 @@ static void SliderPut(int id, int v) { // grava nas mesmas chaves de antes e apl
     case kWcSizeMinus: g_cfg.wcSize = v; SaveConfig(); WallApply(); return;
     case kCalOpMinus: g_cfg.calOpacity = v; SaveConfig(); WallCalRender(); return;
     case kEyeSizeMinus: g_cfg.eyeSize = v; SaveConfig(); WallApply(); return;
+    case kIsleSizeMinus: WriteDword(L"IslandSize", (DWORD)v); IslandRender(true); NotchRender(); return;
     case kRainOpacityMinus: g_cfg.rainOpacity = v; break;
     case kRainCycleMinus: g_cfg.rainCycleMs = v * 1000; break;
     case kRainHeadMinus: g_cfg.rainHeadRatio = v; break;
@@ -3321,6 +3325,9 @@ static void SettingsActionImpl(int id) {
     case kTogCleanBin: WriteDword(L"CleanRecycle", !ReadDword(L"CleanRecycle", 1)); return;
     case kTogDiskW: WriteDword(L"DiskWidget", !WidgetOn(kWDisk)); WidgetEnable(kWDisk, WidgetOn(kWDisk)); return;
     case kTogPerfW: WriteDword(L"PerfWidget", !WidgetOn(kWPerf)); WidgetEnable(kWPerf, WidgetOn(kWPerf)); return;
+    case kTogIsle: WriteDword(L"Island", !IslandOn()); IslandEnable(IslandOn()); return;
+    case kIsleForm0: case kIsleForm1: WriteDword(L"IslandForm", (DWORD)(id - kIsleForm0)); IslandRender(true); return;
+    case kTogIsleLive: WriteDword(L"IslandLive", !IslandLive()); IslandEnable(IslandOn()); return;
     case kTogAiW: WriteDword(L"AiWidget", !WidgetOn(kWAi)); WidgetEnable(kWAi, WidgetOn(kWAi)); return;
     case kTogBatW: WriteDword(L"BatWidget", !WidgetOn(kWBat)); WidgetEnable(kWBat, WidgetOn(kWBat)); return;
     case kAiInstall: ClaudeInstallAndLogin(); return;
@@ -3512,6 +3519,9 @@ static std::vector<SIdx> SearchIndex() {
         {kPgRelogio, T(L"Mini-relógio", L"Mini clock", L"Mini reloj"), nullptr},
         {kPgRelogio, T(L"Agenda", L"Agenda", L"Agenda"), nullptr},
         {kPgRelogio, T(L"Foco (Pomodoro)", L"Focus (Pomodoro)", L"Foco (Pomodoro)"), nullptr},
+        {kPgWidgets, T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), nullptr},
+        {kPgWidgets, T(L"Formato da ilha", L"Island shape", L"Forma de la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
+        {kPgWidgets, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr},
         {kPgWidgets, T(L"Desempenho", L"Performance", L"Rendimiento"), nullptr},
         {kPgWidgets, T(L"Uso de IA", L"AI usage", L"Uso de IA"), nullptr},
@@ -4101,6 +4111,36 @@ static void PaintSettings(HWND h) {
 
     if (pg == kPgWidgets) { // WIDGETS: cada cartão liga um; os ajustes ficam embaixo e só respondem com o widget ligado
     const bool wDisk = WidgetOn(kWDisk), wAi = WidgetOn(kWAi), wBat = WidgetOn(kWBat), wMusic = WidgetOn(kWMusic);
+    const bool isle = IslandOn();
+    rows = {
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar a ilha", L"Show the island", L"Mostrar la isla"), T(L"Hora, música, foco e próximo compromisso no topo da tela", L"Time, music, focus and next appointment at the top of the screen", L"Hora, música, foco y próxima cita en la parte superior de la pantalla")); rtoggle(kTogIsle, r, isle); }},
+        dep(isle, {150 * s, 0, [&](D2D1_RECT_F r) { // formato: dois cartões com miniatura
+            const float gap = 12 * s, cw = (r.right - r.left - 32 * s - gap) / 2;
+            const wchar_t* names[2] = {L"Notch", T(L"Pílula", L"Pill", L"Píldora")};
+            for (int i = 0; i < 2; ++i) {
+                float cx = r.left + 16 * s + i * (cw + gap);
+                D2D1_RECT_F q = D2D1::RectF(cx, r.top + 14 * s, cx + cw, r.bottom - 14 * s), f = D2D1::RectF(q.left + 5 * s, q.top + 5 * s, q.right - 5 * s, q.top + 89 * s);
+                const bool sel = IslandPill() == (i == 1), hh = hitR(kIsleForm0 + i, q, q, 14 * s);
+                if (hh && !sel) p.Fill(q, 14 * s, card2);
+                if (sel) { if (th.neon) p.Neon(q, 14 * s, 0.6f); p.Stroke(q, 14 * s, acc, 2 * s); }
+                p.Fill(f, 10 * s, field); if (claro) p.Stroke(f, 10 * s, line, 1 * s);
+                auto ink = [&](float a) { D2D1_COLOR_F c = th.text; c.a *= a; return c; };
+                float mx = (f.left + f.right) / 2;
+                p.Fill(D2D1::RectF(mx - 80 * s, f.top + 46 * s, mx + 80 * s, f.bottom), 9 * s, ink(0.10f)); // janela embaixo
+                const D2D1_COLOR_F lit = ui::Mix(ink(0.75f), acc, p.A((kIsleForm0 + i) * 4 + 3, sel ? 1.0f : 0.0f, 200));
+                if (i) p.Fill(D2D1::RectF(mx - 44 * s, f.top + 9 * s, mx + 44 * s, f.top + 26 * s), 8.5f * s, lit);
+                else if (ID2D1PathGeometry* g = IslandShape(rt, mx - 45 * s, f.top, mx + 45 * s, f.top + 19 * s, 9 * s, 7 * s)) {
+                    ID2D1SolidColorBrush* b = nullptr;
+                    if (SUCCEEDED(rt->CreateSolidColorBrush(lit, &b))) { rt->FillGeometry(g, b); b->Release(); }
+                    g->Release();
+                }
+                p.Text(names[i], D2D1::RectF(q.left, f.bottom + 2 * s, q.right, q.bottom - 2 * s), 12.5f, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), nullptr); rstep(r, kIsleSizeMinus, kIsleSizePlus, std::to_wstring(IslandSize()) + L"%"); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"A ilha mostra a música, o foco ou o próximo compromisso", L"The island shows the music, the focus timer or the next appointment", L"La isla muestra la música, el foco o la próxima cita")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
+    };
+    drawSection(T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), rows);
     struct WCard { int id, w; const wchar_t* name; const wchar_t* tip; };
     const WCard wc[5] = {
         {kTogDiskW, kWDisk, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), T(L"Espaço livre sempre visível na área de trabalho", L"Free space always visible on the desktop", L"Espacio libre siempre visible en el escritorio")},

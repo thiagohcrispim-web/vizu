@@ -6,6 +6,8 @@
 enum { kEdgeRight, kEdgeLeft, kEdgeTop, kEdgeBottom };
 
 static void NotchSetTimer(HWND h, bool visible);
+static bool IslandOnMonitor(HMONITOR m); // Island.inc.h
+static int IslandSize();
 struct Notch {
     HWND wnd = nullptr;
     int edge = kEdgeRight;
@@ -309,7 +311,12 @@ static void NotchRender() {
         py = max((LONG)wk.top, min(wk.bottom - (LONG)Ht, py));
         px = n.edge == kEdgeRight ? wk.right - (LONG)Wt : wk.left;
     } else {
-        LONG c = max(wk.left + (LONG)(railW / 2), min(wk.right - (LONG)(railW / 2), n.pos));
+        LONG c = n.pos, mid = (wk.left + wk.right) / 2;
+        if (n.edge == kEdgeTop && IslandOnMonitor(MonitorFromPoint(n.mon, MONITOR_DEFAULTTOPRIMARY))) { // não cobre a ilha: vai para o lado mais perto
+            LONG far_ = (LONG)(railW / 2 + 160 * s * IslandSize() / 100);
+            if (labs(c - mid) < far_) c = c < mid ? mid - far_ : mid + far_;
+        }
+        c = max(wk.left + (LONG)(railW / 2), min(wk.right - (LONG)(railW / 2), c));
         px = c - (LONG)(W / 2);
         px = max((LONG)wk.left, min(wk.right - (LONG)Wt, px));
         py = n.edge == kEdgeTop ? wk.top : wk.bottom - (LONG)Ht;
@@ -413,8 +420,8 @@ static void NotchCheckReset() {
 
 // ---------- janela ----------
 
-// O app em primeiro plano cobre o monitor inteiro do trilho (vídeo, jogo, apresentação)? A área de trabalho e o shell não contam.
-static bool NotchFullscreen() {
+// O app em primeiro plano cobre este monitor inteiro (vídeo, jogo, apresentação)? A área de trabalho e o shell não contam.
+static bool FullscreenOn(HMONITOR mon) {
     HWND fg = GetForegroundWindow();
     if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) return false;
     DWORD pid = 0; GetWindowThreadProcessId(fg, &pid);
@@ -423,11 +430,12 @@ static bool NotchFullscreen() {
     for (const wchar_t* c : {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow"})
         if (!wcscmp(cls, c)) return false;
     MONITORINFO mi = {sizeof(mi)};
-    GetMonitorInfoW(MonitorFromPoint(g_nt.mon, MONITOR_DEFAULTTOPRIMARY), &mi);
-    if (MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != MonitorFromPoint(g_nt.mon, MONITOR_DEFAULTTOPRIMARY)) return false;
+    GetMonitorInfoW(mon, &mi);
+    if (MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != mon) return false;
     RECT r; if (!GetWindowRect(fg, &r)) return false;
     return r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right && r.bottom >= mi.rcMonitor.bottom;
 }
+static bool NotchFullscreen() { return FullscreenOn(MonitorFromPoint(g_nt.mon, MONITOR_DEFAULTTOPRIMARY)); }
 
 // Mostra ou esconde a janela conforme "Exibição" e a tela cheia (a leitura continua rodando nos dois casos).
 static void NotchUpdateVisible() {

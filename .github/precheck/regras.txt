@@ -272,9 +272,15 @@ origem: v19.8.x (widget de música, fase 2)
 
 id: musica-para-o-motor
 arquivos: Widgets.inc.h
-exigido: if \(k == kWMusic\) g_music\.Stop\(\)
-motivo: ao desligar o widget de música, a thread do motor (media::Engine) precisa parar; senão continua consultando os players a cada 1 s com o widget fechado
+exigido: wd\.wnd = nullptr; \} wd\.docked = false; if \(k == kWMusic\) MusicSync\(\)
+motivo: ao desligar o widget de música (MusicSync para o motor quando nem o widget nem a ilha precisam dele), a thread do motor (media::Engine) precisa parar; senão continua consultando os players a cada 1 s com o widget fechado
 origem: v19.8.x (widget de música, fase 3)
+
+id: ilha-para-a-musica
+arquivos: Island.inc.h
+exigido: else g_music\.Stop\(\);
+motivo: MusicSync é o único lugar que liga e desliga o motor de música; sem o Stop, a thread continua consultando os players a cada 1 s com o widget e a ilha fechados
+origem: ilha no topo (etapa 2)
 
 id: musica-nos-presets
 arquivos: Vizu.cpp

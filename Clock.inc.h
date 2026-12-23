@@ -114,16 +114,23 @@ static bool SaveAgenda(const std::vector<AgendaItem>& v) {
     return MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
 }
 static LONGLONG Minutes(const SYSTEMTIME& t) { FILETIME f; SystemTimeToFileTime(&t, &f); return (LONGLONG)(((ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime) / 600000000ull); }
-static bool AgendaSoon(std::wstring* next) { // evento na próxima hora?
+static bool AgendaNext(AgendaItem* next, LONGLONG* mins) { // evento que começa na próxima hora
     SYSTEMTIME now; GetLocalTime(&now);
     LONGLONG m = Minutes(now), best = LLONG_MAX;
     static std::vector<AgendaItem> cache; static ULONGLONG at = 0; // relê o arquivo no máximo a cada 10 s
     if (!at || GetTickCount64() - at > 10000) { cache = LoadAgenda(); at = GetTickCount64(); }
     for (auto& a : cache) {
         LONGLONG d = Minutes(a.when) - m;
-        if (d >= 0 && d <= 60 && d < best) { best = d; if (next) { wchar_t b[16]; swprintf(b, 16, L"%02d:%02d ", a.when.wHour, a.when.wMinute); *next = b + a.title; } }
+        if (d >= 0 && d <= 60 && d < best) { best = d; *next = a; }
     }
+    *mins = best;
     return best != LLONG_MAX;
+}
+static bool AgendaSoon(std::wstring* next) { // evento na próxima hora?
+    AgendaItem a; LONGLONG d;
+    if (!AgendaNext(&a, &d)) return false;
+    if (next) { wchar_t b[16]; swprintf(b, 16, L"%02d:%02d ", a.when.wHour, a.when.wMinute); *next = b + a.title; }
+    return true;
 }
 static void OpenAgendaWindow();
 static void CheckReminders();
