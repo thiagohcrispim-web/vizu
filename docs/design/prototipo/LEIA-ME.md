@@ -52,3 +52,18 @@ Como o Direct2D reproduz o que é CSS no protótipo:
 - Desde a 9.13.1 o app não desenha o brilho atrás dos cartões nem o granulado das telas: a separação vem do degradê e da borda.
 - Luz que segue o cursor: pincel radial na posição do mouse, no preenchimento e na borda (`Painter::CursorLight`).
 - `transition`: `ui::Anim`, com valores que deslizam até o alvo (ease-out cubic-bezier(0.23, 1, 0.32, 1) nas entradas, ease-in-out no que já está na tela). Só roda enquanto algo anima e nunca com a janela oculta ou minimizada. Com "Mostrar animações no Windows" desligado, sobram só fades de até 150 ms.
+
+## Configurações novas e ilha no topo (proposta, aguardando aprovação)
+
+`Configuracoes-e-Ilha.html`: protótipo navegável em um arquivo só, sem internet (a fonte Inter vai embutida). O programa ainda não segue esta tela.
+
+- **Páginas completas:** Geral, Widgets e Teclado. As outras cinco mostram só os nomes dos ajustes, iguais aos da v20.
+- **Ilha:** fechada, com atividade ao vivo (música, foco, compromisso), as 5 abas abertas e recebendo um arquivo, nos formatos Notch e Pílula. Os ajustes dela ficam em Widgets, no grupo "Ilha no topo".
+- **Barra tracejada embaixo:** controles do protótipo, não faz parte do Vizu. Troca tema, formato e estado da ilha, mostra o conteúdo vazio, as animações reduzidas e a tabela "Todos os estados" (normal, com o cursor, foco e desativado).
+- **Link direto:** o endereço guarda o estado, por exemplo `#pagina=widgets&tema=crispy&formato=pilula&ilha=agenda`. Em `ilha`: `fechada`, `vivo-musica`, `vivo-foco`, `vivo-agenda`, `inicio`, `musica`, `agenda`, `arquivos`, `ia`, `recebendo`. `vazio=1` e `reduz=1` ligam os outros dois.
+
+Medidas: linha 48 px, item do menu 38 px, título 24 px, ícone do título 56 px, menu 232 px (64 px recolhido, sozinho abaixo de 720 px), janela mínima 600 × 500. Ilha: 184 × 34 fechada, 272 × 34 ao vivo, 640 de largura aberta, 440 × 166 recebendo.
+
+Movimento: abrir 480 ms `cubic-bezier(.3,1.25,.4,1)`; fechar 300 ms `cubic-bezier(.23,1,.32,1)`; troca de aba com saída de 160 ms e entrada de 360 ms, 28 px na direção da aba. Com animações reduzidas, só esmaecer em até 150 ms.
+
+Cores: os temas saem de `Ui.h`. O laranja só preenche; o texto por cima é preto.
