@@ -1,9 +1,10 @@
-// IslandOpen.inc.h - ilha aberta: as abas Início, Música, Agenda, Arquivos e IA. Receber arquivos: próxima etapa.
+// IslandOpen.inc.h - ilha aberta: as abas Início, Música, Agenda, Arquivos (IslandFiles.inc.h) e IA.
 // Incluído no Island.inc.h (usa g_is, media::Engine, LoadAgenda, AiProvider, BatDev, PerfSample e MusicCover).
 // Cada aba é desenhada por IslandPanel e registra o que é clicável em g_is.hits; IslandAct executa.
 
 enum { kIgHome, kIgMusic, kIgAgenda, kIgFiles, kIgAi, kIgCount };
-enum { kIhTab0 = 1, kIhGear = 10, kIhToAgenda, kIhToMusic, kIhPrev, kIhPlay, kIhNext, kIhSeek, kIhEvent, kIhSign, kIhDay0 = 30 };
+enum { kIhTab0 = 1, kIhGear = 10, kIhToAgenda, kIhToMusic, kIhPrev, kIhPlay, kIhNext, kIhSeek, kIhEvent, kIhSign, kIhDay0 = 30,
+       kIhFile0 = 50, kIhCut0 = 60, kIhConv = 70, kIhClear, kIhFmt0 };
 
 static const char* const kIsIcon[kIgCount] = {
     "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z",
@@ -72,13 +73,14 @@ static std::wstring IslandDur(int m) {
 static std::wstring IslandHM(const SYSTEMTIME& t) { wchar_t b[16]; swprintf(b, 16, L"%02d:%02d", t.wHour, t.wMinute); return b; }
 
 static bool IslandAiEmpty() { return g_isd.ai[0].w5h.pct < 0 && g_isd.ai[1].w5h.pct < 0; }
+static float IslandFilesH(); // IslandFiles.inc.h
 static float IslandPanelH(int tab, bool music) { // altura do conteúdo, em px a 100 %
     switch (tab) {
     case kIgHome: return 146;
     case kIgMusic: return music ? 124.0f : 132.0f;
     case kIgAgenda: return 100 + 40.0f * max(1, min(4, (int)IslandDay(IslandWeekDay(g_is.day)).size()));
     case kIgAi: return IslandAiEmpty() ? 160.0f : 108.0f;
-    default: return 132;
+    default: return IslandFilesH();
     }
 }
 
@@ -126,27 +128,32 @@ struct IsDraw {
         float w = p.Measure(t, 13, DWRITE_FONT_WEIGHT_MEDIUM) + (28 + (ic ? 21 : 0)) * s;
         float x = center ? right - w / 2 : right - w;
         D2D1_RECT_F r = D2D1::RectF(x, y, x + w, y + 32 * s);
-        float hv = hit(id, r);
+        const float keep = a; if (!id) a *= 0.42f; // sem id: desativado
+        float hv = id ? hit(id, r) : 0;
         D2D1_COLOR_F on = c.text; on.a *= 0.17f;
         p.Fill(r, 10 * s, k(ui::Mix(c.card2, on, hv)));
         if (ic) icon(ic, x + 14 * s, y + 9 * s, 14, c.text, 2);
         text(t, x + (14 + (ic ? 21 : 0)) * s, y, w - (28 + (ic ? 21 : 0)) * s + 2 * s, 32, 13, c.text, true);
-        ring(id, r, 10 * s);
+        if (id) ring(id, r, 10 * s);
+        a = keep;
         return w;
     }
-    // Estado vazio: contorno tracejado, ícone, título e uma linha de explicação.
-    void empty(float x, float y, float w, float h, const char* ic, const std::wstring& t, const std::wstring& sub, bool extra = false) {
+    void dashed(const D2D1_RECT_F& r, float rad, D2D1_COLOR_F q) { // contorno tracejado de 1,5 px
         ID2D1Factory* f = nullptr; p.rt->GetFactory(&f);
         ID2D1StrokeStyle* st = nullptr; ID2D1SolidColorBrush* b = nullptr;
         const float dash[2] = {3, 3};
         if (f) f->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_CUSTOM), dash, 2, &st);
-        if (SUCCEEDED(p.rt->CreateSolidColorBrush(k(c.line), &b))) {
+        if (SUCCEEDED(p.rt->CreateSolidColorBrush(q, &b))) {
             float i = 0.75f * s;
-            p.rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + i, y + i, x + w - i, y + h * s - i), 16 * s, 16 * s), b, 1.5f * s, st);
+            p.rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + i, r.top + i, r.right - i, r.bottom - i), rad - i, rad - i), b, 1.5f * s, st);
             b->Release();
         }
         if (st) st->Release();
         if (f) f->Release();
+    }
+    // Estado vazio: contorno tracejado, ícone, título e uma linha de explicação.
+    void empty(float x, float y, float w, float h, const char* ic, const std::wstring& t, const std::wstring& sub, bool extra = false) {
+        dashed(D2D1::RectF(x, y, x + w, y + h * s), 16 * s, k(c.line));
         float yy = y + (h - (extra ? 114 : 74)) / 2 * s;
         icon(ic, x + w / 2 - 13 * s, yy, 26, c.text2, 1.4f);
         text(t, x + 16 * s, yy + 34 * s, w - 32 * s, 20, 14, c.text, true, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -163,6 +170,8 @@ static void IslandBars(ui::Painter& p, float x, float cy, float s, bool playing,
         p.Fill(D2D1::RectF(bx, cy - hh / 2, bx + 2.5f * s, cy + hh / 2), 1.2f * s, playing ? on : off);
     }
 }
+
+#include "IslandFiles.inc.h"
 
 static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const media::Player* pl) {
     const float s = d.s, R = x + w;
@@ -276,8 +285,7 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
         d.text(mn, x, yy, w / 2, 32, 12, c.text2);
         d.button(kIhEvent, T(L"Novo evento", L"New event", L"Nuevo evento"), R, yy, "M12 5v14M5 12h14");
     } else if (tab == kIgFiles) {
-        d.empty(x, y, w, 132, kIsIcon[kIgFiles], T(L"Nenhum arquivo guardado", L"No files saved", L"Ningún archivo guardado"),
-                T(L"Os arquivos que você guardar na ilha ficam aqui.", L"Files you save to the island stay here.", L"Los archivos que guardes en la isla quedan aquí."));
+        IslandFilesPanel(d, x, y, w);
     } else {
         const std::wstring sign = ClaudeExe().empty() ? T(L"Instalar o Claude Code e entrar", L"Install Claude Code and sign in", L"Instalar Claude Code e iniciar sesión")
                                                       : T(L"Entrar no Claude Code", L"Sign in to Claude Code", L"Iniciar sesión en Claude Code");

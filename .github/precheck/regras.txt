@@ -311,3 +311,9 @@ arquivos: AiBattery.inc.h
 proibido: HidD_SetFeature|HidD_SetOutputReport|HidD_SetConfiguration
 motivo: o widget de bateria só pode LER os aparelhos. Os pedidos HID++ usam só funções de consulta (getFeature, bateria, nome); nunca grave relatórios de recurso ou de saída, que mudam a configuração do mouse/fone
 origem: v19.8.8 (bateria de receptores 2,4 GHz)
+
+id: ilha-nunca-move-arquivo
+arquivos: IslandFiles.inc.h
+proibido: DROPEFFECT_MOVE|SHFileOperation|IFileOperation
+motivo: a ilha guarda só o caminho do arquivo. Aceitar ou oferecer "mover" faria o Explorer apagar o original do usuário ao soltar
+origem: v20.x (ilha no topo, receber arquivos)

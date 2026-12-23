@@ -55,7 +55,7 @@ Como o Direct2D reproduz o que é CSS no protótipo:
 
 ## Configurações novas e ilha no topo (aprovado em 23/12/2026)
 
-`Configuracoes-e-Ilha.html`: protótipo navegável em um arquivo só, sem internet (a fonte Inter vai embutida). O programa ainda não segue esta tela.
+`Configuracoes-e-Ilha.html`: protótipo navegável em um arquivo só, sem internet (a fonte Inter vai embutida). O programa segue esta tela: as Configurações em `Vizu.cpp` e a ilha em `Island.inc.h`, `IslandOpen.inc.h` e `IslandFiles.inc.h`.
 
 - **Páginas completas:** Geral, Widgets e Teclado. As outras cinco mostram só os nomes dos ajustes, iguais aos da v20.
 - **Ilha:** fechada, com atividade ao vivo (música, foco, compromisso), as 5 abas abertas e recebendo um arquivo, nos formatos Notch e Pílula. Os ajustes dela ficam em Widgets, no grupo "Ilha no topo".
