@@ -3,7 +3,7 @@
 <h3 align="center">Veja todos os seus arquivos de design no Windows,<br>mesmo sem os programas instalados.</h3>
 
 <p align="center">
-  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.0.0_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
+  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.1.0_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
 </p>
 
 ---
@@ -99,7 +99,7 @@ desligado nas Configurações.
 
 ## Instalar
 
-1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.0.0_x64.exe)** e abra. Não precisa de administrador.
+1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.1.0_x64.exe)** e abra. Não precisa de administrador.
 2. Pronto: as miniaturas aparecem conforme você navega pelas pastas.
 
 Para atualizar, o Vizu avisa sozinho quando sai versão nova. Para desinstalar, rode o instalador de novo ou use
@@ -160,7 +160,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 
 - Compilar no Linux: `./build.sh` (MinGW `g++-mingw-w64-x86-64-posix`; os headers mais novos do mingw-w64 estão em `third_party/`).
 - O GitHub Actions compila a cada envio e publica o instalador como artefato (`.github/workflows/build.yml`).
-- Instalação silenciosa: `Vizu_Setup_20.0.0_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
+- Instalação silenciosa: `Vizu_Setup_20.1.0_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
 - Diagnóstico de um arquivo: `Vizu.exe /diag "arquivo"` ou arraste o arquivo sobre `diagnostico.bat`. Sem arquivo (`Vizu.exe /diag` ou dois cliques no `.bat`): diagnóstico do Espaço e do Alt.
 - A biblioteca `DesignThumbs.dll` (miniaturas do Explorer) e a chave de registro `HKCU\Software\DesignThumbs` mantêm o
   nome antigo, para não quebrar as miniaturas nem as configurações de quem já usa.
@@ -169,6 +169,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 <details>
 <summary><b>Histórico de versões</b></summary>
 
+- **v20.1.0** — Ilha no topo da tela (Notch ou Pílula): fechada, mostra a hora, a música, o foco e o próximo compromisso; aberta, tem cinco abas (Início, Música, Agenda, Arquivos e IA). Arraste um arquivo até ela para guardar ou converter em PNG, JPG, PDF ou WEBP; o original nunca é movido nem apagado. Para ligar: Configurações › Widgets › Mostrar a ilha. As Configurações ganharam visual novo, com ícones de linha, chaves, seletores e cartões com miniatura, em janela redimensionável. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v20.1.0/Vizu_Setup_20.1.0_x64.exe)
 - **v20.0.0** — Configurações novas: barra lateral de vidro com 8 páginas (Geral, Visualizar, Converter, Relógio e Agenda, Widgets, Ferramentas, Wall Engine e Teclado), que recolhe para só os ícones, busca que acha qualquer ajuste, "Estilo de uso" (Essencial, Designer e Personalizado) fixo no topo, página Teclado com todos os atalhos e "Restaurar atalhos", aviso "Salvo" a cada mudança e confirmação antes de desinstalar. Os ajustes continuam nos mesmos lugares. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v20.0.0/Vizu_Setup_20.0.0_x64.exe)
 - **v19.8.9** — A Inspeção do Vizu agora traz uma seção "Periféricos": lista os mouses, teclados, fones e receptores USB conectados (VID/PID, nome, coleções HID, itens de bateria e, nos Logitech, a resposta do protocolo HID++). Com esse relatório dá para ampliar os aparelhos cuja bateria o widget reconhece. Só leitura, sem número de série. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.9/Vizu_Setup_19.8.9_x64.exe)
 - **v19.8.8** — Widget de bateria: além do Bluetooth, agora lê a bateria de mouses, teclados e fones com receptor USB de 2,4 GHz que informam o nível pelo padrão HID e de aparelhos Logitech (receptores Unifying/Lightspeed e fones com dongle, pelo protocolo HID++). Só leitura: nada é gravado no aparelho. Razer, SteelSeries e outros protocolos próprios continuam de fora. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v19.8.8/Vizu_Setup_19.8.8_x64.exe)
