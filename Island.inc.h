@@ -345,7 +345,7 @@ static void IslandSetOpen(bool open, bool front) {
     if (open) {
         SYSTEMTIME t; GetLocalTime(&t);
         n.day = (DayOfWeek(t) + 6) % 7; // hoje
-        n.openT0 = ui::NowMs(); n.tabT0 = -1e9; n.tabFrom = n.tab;
+        n.openT0 = ui::AnimMs(); n.tabT0 = -1e9; n.tabFrom = n.tab;
         n.lensX.set = n.lensW.set = false;
         IslandFilesLoad();
         if (n.tab == kIgFiles) IslandFilesPics(true);
@@ -361,7 +361,7 @@ static void IslandSetOpen(bool open, bool front) {
 static void IslandTab(int tab) {
     Island& n = g_is;
     if (tab == n.tab || tab < 0 || tab >= kIgCount) return;
-    n.tabFrom = n.tab; n.tab = tab; n.tabT0 = ui::NowMs();
+    n.tabFrom = n.tab; n.tab = tab; n.tabT0 = ui::AnimMs();
     g_isf.formats = false;
     if (tab == kIgAi) IslandRead(false);
     if (tab == kIgFiles) IslandFilesPics(true);
@@ -431,7 +431,7 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 IslandRead(false);
                 // o Windows pode negar a frente ao abrir (ou o cursor sair sem avisar, ao soltar um arquivo): quem fecha é este tempo
                 POINT c; GetCursorPos(&c);
-                if (!n.menu && g_isf.over.empty() && (IslandHover() || GetForegroundWindow() != h) && WindowFromPoint(c) != h && ui::NowMs() - n.openT0 > 1500) IslandSetOpen(false);
+                if (!n.menu && g_isf.over.empty() && (IslandHover() || GetForegroundWindow() != h) && WindowFromPoint(c) != h && ui::AnimMs() - n.openT0 > 1500 * ui::AnimSpeed()) IslandSetOpen(false);
             } else if (n.lay[1].cur <= 0) MusicSync();
         } else if (wp == 3 || wp == 4) {
             KillTimer(h, wp);

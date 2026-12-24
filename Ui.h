@@ -210,6 +210,14 @@ inline double NowMs() {
     return c.QuadPart * 1000.0 / f.QuadPart;
 }
 
+// Relógio das animações: anda mais devagar ou mais depressa conforme "Velocidade da animação" (Geral > Aparência).
+// Todo começo e toda conta de animação usam AnimMs(); tempo de verdade (avisos, esperas) continua em NowMs().
+struct AnimClock { float speed = 1; double base = 0, real = 0; };
+inline AnimClock& TheAnimClock() { static AnimClock c; return c; }
+inline float AnimSpeed() { return TheAnimClock().speed; }
+inline double AnimMs() { const AnimClock& c = TheAnimClock(); return c.base + (NowMs() - c.real) * c.speed; }
+inline void SetAnimSpeed(float v) { AnimClock& c = TheAnimClock(); const double at = AnimMs(); c.real = NowMs(); c.base = at; c.speed = v; } // sem salto no que está em movimento
+
 // Animação com mola (spring) - estilo Apple, interrompível, fluido em 60/144Hz
 // response: tempo para chegar ~63% do alvo (0.25 = rápido, 0.35 = médio, 0.4 = lento)
 // damping: amortecimento (1.0 = crítico/sem oscilação, <1 = subamortecido/com bounce)
@@ -249,7 +257,7 @@ struct Anim {
     std::map<int, V> m;
     double now = 0;
     bool busy = false, reduced = false;
-    void Frame() { now = NowMs(); busy = false; reduced = ReducedMotion(); }
+    void Frame() { now = AnimMs(); busy = false; reduced = ReducedMotion(); }
     // motion: posição/escala (some no "reduzir movimento"); senão opacidade/cor (no máx. 150 ms nesse modo).
     float Get(int key, float target, float dur = 220, bool inout = false, bool motion = false) {
         auto it = m.find(key);
@@ -275,6 +283,7 @@ struct Anim {
     }
     // Spring step para animações fluidas (chamar no loop de renderização com dt em ms)
     void StepSprings(float dt) {
+        dt *= AnimSpeed();
         for (auto& p : m) {
             p.second.sprPos.Step(dt);
             p.second.sprCol.Step(dt);
@@ -292,7 +301,7 @@ struct Anim {
     // Começa do valor "from" (entrada de janela/aviso).
     void Start(int key, float from, float to, float dur, bool motion = false) {
         float d = reduced || ReducedMotion() ? (motion ? 0 : (dur < 150 ? dur : 150)) : dur;
-        m[key] = {from, to, from, NowMs(), d, false};
+        m[key] = {from, to, from, AnimMs(), d, false};
         m[key].sprPos.SetParams(0.25f, 1.0f);
         m[key].sprCol.SetParams(0.25f, 1.0f);
         m[key].sprPos.SetReduced(reduced);
@@ -942,6 +951,38 @@ public:
         Fill(D2D1::RectF(kr.left, kr.top + 1 * s, kr.right, kr.bottom + 1 * s), knobRad, Rgba(0x000000, 0.15f));
         // Knob escuro (neutro), sem accent - o accent fica só no trilho quando ON
         Fill(kr, knobRad, th.knob);
+    }
+    // Deslizante: trilho fino, parte cheia no destaque e botão redondo. k = 0..1; key anima o botão, que cresce ao arrastar.
+    // O número ao lado, os limites e a gravação ficam com quem chama.
+    void Slider(const D2D1_RECT_F& r, float k, bool held, D2D1_COLOR_F rail, D2D1_COLOR_F knob, int key = 0) {
+        const float cy = (r.top + r.bottom) / 2, kx = r.left + 10 * s + (r.right - r.left - 20 * s) * (k < 0 ? 0 : k > 1 ? 1 : k);
+        Fill(D2D1::RectF(r.left, cy - 2.5f * s, r.right, cy + 2.5f * s), 2.5f * s, rail);
+        Fill(D2D1::RectF(r.left, cy - 2.5f * s, kx, cy + 2.5f * s), 2.5f * s, th.accent);
+        const float rad = (10 + 1.2f * A(key ? key * 4 + 1 : 0, held ? 1.0f : 0.0f, 140, false, true)) * s;
+        Fill(D2D1::RectF(kx - rad - 0.5f * s, cy - rad + 0.5f * s, kx + rad + 0.5f * s, cy + rad + 1.5f * s), rad, Rgba(0x000000, 0.28f));
+        Fill(D2D1::RectF(kx - rad, cy - rad, kx + rad, cy + rad), rad, knob);
+    }
+    // Botão "i" (18 x 18) que mostra uma dica.
+    void TipIcon(const D2D1_RECT_F& r, bool hot) {
+        Feather("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 16v-5M12 8h.01", r, 15 * s, hot ? th.text : th.text2, 1.8f);
+    }
+    // Balão da dica, em cima do alvo (ou ao lado, com side); não sai da janela. k = opacidade.
+    void TipBox(const std::wstring& t, const D2D1_RECT_F& at, bool side, const D2D1_SIZE_F& win, UINT bg, float k) {
+        float tw = Measure(t, 12.5f) + 2 * s; if (tw > 246 * s) tw = 246 * s;
+        const float h = Paragraph(t, 0, 0, tw, 12.5f, th.text, false, 1.36f) + 18 * s, w = tw + 24 * s;
+        float x = side ? at.right + 10 * s : (at.left + at.right) / 2 - w / 2, y = side ? (at.top + at.bottom - h) / 2 : at.top - 8 * s - h;
+        if (y < 8 * s) y = at.bottom + 8 * s; // sem espaço em cima
+        if (x > win.width - 8 * s - w) x = win.width - 8 * s - w;
+        if (x < 8 * s) x = 8 * s;
+        const D2D1_RECT_F q = D2D1::RectF(x, y, x + w, y + h);
+        Fill(q, 11 * s, Rgba(bg, k)); Stroke(q, 11 * s, Rgba(0xFFFFFF, 0.14f * k), 1 * s);
+        Paragraph(t, x + 12 * s, y + 9 * s, tw, 12.5f, Rgba(0xFFFFFF, k), true, 1.36f);
+    }
+    // Cartão com miniatura (temas, formato da ilha): moldura do escolhido e nome embaixo. A miniatura é de quem chama e termina em thumbBottom.
+    void ThumbCard(const D2D1_RECT_F& r, float thumbBottom, const std::wstring& name, bool sel, bool hot, D2D1_COLOR_F hover) {
+        if (hot && !sel) Fill(r, 14 * s, hover);
+        if (sel) { if (th.neon) Neon(r, 14 * s, 0.6f); Stroke(D2D1::RectF(r.left - 1 * s, r.top - 1 * s, r.right + 1 * s, r.bottom + 1 * s), 15 * s, th.accent, 2 * s); }
+        Text(name, D2D1::RectF(r.left, thumbBottom + 2 * s, r.right, r.bottom - 2 * s), 12.5f, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     // Controle segmentado; quem chama guarda os retângulos de cada parte. key: o indicador desliza (Spring: response=0.25, damping=1.0).
     // Concentricidade: trilho usa r_control, indicador usa InnerRadius(r_control, sp_1) = r_chip.

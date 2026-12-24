@@ -505,7 +505,7 @@ static LRESULT CALLBACK NotchProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (n.open >= 0 && n.leaveAt && GetTickCount64() > n.leaveAt) { n.open = n.hot = -1; n.leaveAt = 0; n.btnHot = false; NotchRender(); }
             NotchRender(); // Update "volta em…" text on each 60s tick
         } else if (wp == 2) { // animação de abrir/recolher (~150 ms)
-            float k = min(1.0f, (GetTickCount64() - n.exT0) / 150.0f);
+            float k = min(1.0f, (GetTickCount64() - n.exT0) * ui::AnimSpeed() / 150.0f);
             k = 1 - (1 - k) * (1 - k);
             n.ex = n.ex0 + (n.exTo - n.ex0) * k;
             if (k >= 1) { n.ex = n.exTo; n.exT0 = 0; KillTimer(h, 2); }

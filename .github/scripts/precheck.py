@@ -10,6 +10,7 @@ Partes:
   3. Versão igual em todos os lugares
   4. Workflows sem ferramentas inventadas (vcpkg, CMake, commits fictícios)
   5. Sujeira no repositório (tmp.txt, arquivos gigantes fora de dist/)
+  6. Ajustes e chaves do registro (docs/AJUSTES-E-CHAVES.md): nenhum some das Configurações
 """
 import re
 import sys
@@ -150,6 +151,38 @@ def check_workflows():
             warn('[workflow] vcpkg.json tem um builtin-baseline com cara de inventado')
 
 
+# ---------- 6. ajustes e chaves do registro ----------
+def check_settings():
+    doc_path = ROOT / 'docs' / 'AJUSTES-E-CHAVES.md'
+    if not doc_path.exists(): return err('[ajustes] docs/AJUSTES-E-CHAVES.md sumiu: ele lista cada ajuste e a sua chave')
+    doc, v = read(doc_path), read(ROOT / 'Vizu.cpp')
+
+    def body(start):  # do cabeçalho da função até a chave que a fecha, na coluna 0
+        i = v.find(start)
+        return v[i:v.find('\n}\n', i)] if i >= 0 else ''
+    paint, reset = body('static void PaintSettings(HWND h) {'), body('static void ResetSettings() {')
+    action = body('static void SettingsActionImpl(int id) {') + body('static void SliderPut(int id, int v) {')
+    if not (paint and reset and action): return err('[ajustes] não achei PaintSettings, SettingsActionImpl, SliderPut ou ResetSettings no Vizu.cpp')
+    code = ''.join(read(ROOT / f) for f in sorted(reachable()) if not f.startswith(('tests/', 'third_party/', 'cdr/'))).replace(reset, '')
+    table, rest = doc.split('## Mudam fora', 1)
+    keep = set(re.findall(r'`(\w+)`', rest.split('## Ficam ao redefinir', 1)[1]))
+    moved = set(re.findall(r'`(\w+)`', rest.split('## Ficam ao redefinir', 1)[0]))
+    listed = set()
+    for row in re.findall(r'^\| (?!Página|---)(.+) \|$', table, re.M):
+        page, name, keys, ids = [c.strip() for c in row.split(' | ')]
+        for i in re.findall(r'`(\w+)`', ids):
+            if not re.search(rf'\b{i}\b', paint): err(f'[ajustes] "{name}" ({page}): o controle {i} sumiu das Configurações')
+            if not re.search(rf'\bcase {i}:', action): err(f'[ajustes] "{name}" ({page}): o controle {i} não faz mais nada')
+        for k in re.findall(r'`(\w+)`', keys):
+            listed.add(k)
+            if code.count(f'L"{k}"') < 2: err(f'[ajustes] "{name}" ({page}): a chave {k} não é mais lida e gravada')
+    erased = set(re.findall(r'L"(\w+)"', reset))
+    for k in sorted((listed | moved) - erased - keep): err(f'[ajustes] {k}: falta em ResetSettings (Vizu.cpp) ou em "Ficam ao redefinir"')
+    for k in sorted(erased - listed - moved): err(f'[ajustes] {k}: ResetSettings apaga, mas não está em docs/AJUSTES-E-CHAVES.md')
+    for k in sorted(set(re.findall(r'(?:ReadDword|WriteDword|WriteStr)\(L"(\w+)"', code)) - listed - moved - keep):
+        err(f'[ajustes] {k}: chave nova sem registro em docs/AJUSTES-E-CHAVES.md')
+
+
 # ---------- 5. sujeira ----------
 def check_junk():
     for name in ('tmp.txt', 'temp.txt', 'out.txt', 'nul'):
@@ -201,7 +234,7 @@ def check_members():
 
 
 def main():
-    for f in (check_rules, check_unbuilt, check_version, check_workflows, check_junk, check_members):
+    for f in (check_rules, check_unbuilt, check_version, check_workflows, check_junk, check_settings, check_members):
         try: f()
         except Exception as e: err(f"[precheck] {f.__name__} falhou: {e}")
     for w in warnings: print('AVISO ', w)

@@ -53,7 +53,9 @@ struct Config { DWORD themeMode = 0, webpQuality = 75, neon = 0xFF6633; bool tra
     bool eyeOn = false; DWORD eyeGrid = 0, eyeSize = 100; // LiveWallpaper The_Eye (grade 0 = fina, 1 = grossa)
     // WallEngine (v19.8): WallClock e Calendário no fundo. Cores iniciais do tema Vizu Classic.
     bool wcOn = false, wcGlass = false; DWORD wcColor[3] = {0xFF6633, 0xFFFFFF, 0x4A4F57}, wcCount = 1, wcOpacity = 60, wcSize = 60, wcFontWeight = 600; bool wcFontItalic = false; std::wstring wcFont;
-    bool calOn = false; DWORD calBox = 0x000000, calOpacity = 40, calNum = 0xFFFFFF, calScale = 100; LONG calX = LONG_MIN, calY = LONG_MIN; };
+    bool calOn = false; DWORD calBox = 0x000000, calOpacity = 40, calNum = 0xFFFFFF, calScale = 100; LONG calX = LONG_MIN, calY = LONG_MIN;
+    DWORD animSpeed = 1; }; // velocidade da animação: 0 lenta, 1 normal, 2 rápida
+static const float kAnimRate[3] = {0.6f, 1.0f, 1.6f};
 static Config g_cfg;
 static bool g_lite = false; // Vizu Lite: só prévia com Espaço e miniaturas
 static const wchar_t* kCfgKey = L"Software\\DesignThumbs";
@@ -113,6 +115,7 @@ static void LoadConfig() {
     g_cfg.calNum = ReadDword(L"WallCalNumbers", 0xFFFFFF) & 0xFFFFFF;
     g_cfg.calScale = max(60ul, min(250ul, (unsigned long)ReadDword(L"WallCalScale", 100)));
     g_cfg.calX = (LONG)ReadDword(L"WallCalX", 0x80000000); g_cfg.calY = (LONG)ReadDword(L"WallCalY", 0x80000000);
+    g_cfg.animSpeed = min(2ul, (unsigned long)ReadDword(L"AnimSpeed", 1)); ui::SetAnimSpeed(kAnimRate[g_cfg.animSpeed]);
 }
 static void SaveConfig() {
     WriteDword(L"SpacePreview", g_cfg.space); WriteDword(L"AltButtons", g_cfg.alt);
@@ -130,6 +133,7 @@ static void SaveConfig() {
     WriteDword(L"WallCalendar", g_cfg.calOn); WriteDword(L"WallCalBox", g_cfg.calBox); WriteDword(L"WallCalOpacity", g_cfg.calOpacity);
     WriteDword(L"WallCalNumbers", g_cfg.calNum); WriteDword(L"WallCalScale", g_cfg.calScale);
     WriteDword(L"WallCalX", (DWORD)g_cfg.calX); WriteDword(L"WallCalY", (DWORD)g_cfg.calY);
+    WriteDword(L"AnimSpeed", g_cfg.animSpeed);
 }
 
 // ---------- estado ----------
@@ -810,7 +814,7 @@ static int g_toastX, g_toastY; static double g_toastAt; static bool g_toastHidin
 enum : UINT_PTR { kToastAnim = 0x7A12 };
 static void ToastAnimStep(HWND h) {
     bool red = ui::ReducedMotion();
-    float dur = g_toastHiding ? 180.0f : (red ? 150.0f : 240.0f), t = (float)((ui::NowMs() - g_toastAt) / dur);
+    float dur = g_toastHiding ? 180.0f : (red ? 150.0f : 240.0f), t = (float)((ui::AnimMs() - g_toastAt) / dur);
     if (t > 1) t = 1;
     float k = ui::EaseOut(t);
     if (g_toastHiding) {
@@ -825,7 +829,7 @@ static void ToastAnimStep(HWND h) {
 }
 static void HideToast(HWND h) {
     if (!IsWindowVisible(h) || g_toastHiding) return;
-    g_toastHiding = true; g_toastAt = ui::NowMs();
+    g_toastHiding = true; g_toastAt = ui::AnimMs();
     SetTimer(h, kToastAnim, 16, nullptr);
 }
 
@@ -840,7 +844,7 @@ static void ShowToast(const std::wstring& title, const std::wstring& text, DWORD
     bool wasShown = IsWindowVisible(g_toastWnd) && !g_toastHiding;
     g_toastX = mi.rcWork.right - w - m; g_toastY = mi.rcWork.bottom - h - m; g_toastHiding = false;
     if (!wasShown) { // entra: começa 24 px abaixo e transparente
-        g_toastAt = ui::NowMs();
+        g_toastAt = ui::AnimMs();
         SetLayeredWindowAttributes(g_toastWnd, 0, 0, LWA_ALPHA);
         SetWindowPos(g_toastWnd, HWND_TOPMOST, g_toastX, g_toastY + (ui::ReducedMotion() ? 0 : (int)(24 * ui)), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         SetTimer(g_toastWnd, kToastAnim, 16, nullptr);
@@ -1229,7 +1233,7 @@ static void Paint() {
     }
     const ui::Theme& th = g_theme;
     D2D1_SIZE_F size = g_rt->GetSize();
-    float s = g_ui, anim = Ease((GetTickCount() - g_animStart) / 160.0f);
+    float s = g_ui, anim = Ease((GetTickCount() - g_animStart) * ui::AnimSpeed() / 160.0f);
     g_rt->BeginDraw();
     bool bars = ClassicBars();
     g_rt->Clear(bars ? ui::Rgba(0x23272E) : th.tint);
@@ -1506,7 +1510,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kFocusPoll) { UpdateHotkeys(); return 0; }
         if (wp == 0x7A20) { InspectTick(); return 0; } // inspeção (Inspect.inc.h) // reserva: funciona mesmo se os eventos de foco não chegarem
         if (wp == kUpdateTimer) { if (g_cfg.autoUpdate) CheckForUpdates(false); SetTimer(h, kUpdateTimer, 6 * 3600 * 1000, nullptr); return 0; }
-        if (wp == kAnimTimer) { InvalidateRect(h, nullptr, FALSE); if (GetTickCount() - g_animStart > 180) KillTimer(h, wp); return 0; }
+        if (wp == kAnimTimer) { InvalidateRect(h, nullptr, FALSE); if ((GetTickCount() - g_animStart) * ui::AnimSpeed() > 180) KillTimer(h, wp); return 0; }
         if (wp == ui::kAnimTick) { KillTimer(h, wp); InvalidateRect(h, nullptr, FALSE); return 0; }
         if (wp == kSelTimer) { KillTimer(h, wp); if (HWND dv = FocusedFileList()) SyncSelectionOrder(dv); return 0; }
         KillTimer(h, wp);
@@ -1985,10 +1989,10 @@ static HBITMAP RingBitmap() {
     const ui::Theme& th = g_theme;
     float s = g_ringScale, c = S / 2.0f, rIn = RingIn(), rOut = RingOut();
     D2D1_POINT_2F C = D2D1::Point2F(c, c);
-    { float t = (float)((ui::NowMs() - g_ringShownAt) / 180.0), k = ui::EaseOut(t > 1 ? 1 : t), sc = ui::ReducedMotion() ? 1.0f : 0.92f + 0.08f * k;
-      if (g_ringClosing) { float u = (float)((ui::NowMs() - g_ringCloseAt) / 120.0); u = u > 1 ? 1 : u; sc = ui::ReducedMotion() ? 1.0f : 1 - 0.04f * ui::EaseInOut(u); }
+    { float t = (float)((ui::AnimMs() - g_ringShownAt) / 180.0), k = ui::EaseOut(t > 1 ? 1 : t), sc = ui::ReducedMotion() ? 1.0f : 0.92f + 0.08f * k;
+      if (g_ringClosing) { float u = (float)((ui::AnimMs() - g_ringCloseAt) / 120.0); u = u > 1 ? 1 : u; sc = ui::ReducedMotion() ? 1.0f : 1 - 0.04f * ui::EaseInOut(u); }
       if (sc < 0.999f) rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, C)); }
-    float hotK; { float t = (float)((ui::NowMs() - g_ringHotAt) / 150.0); hotK = ui::EaseOut(t > 1 ? 1 : t); } // brilho que acompanha a troca de fatia
+    float hotK; { float t = (float)((ui::AnimMs() - g_ringHotAt) / 150.0); hotK = ui::EaseOut(t > 1 ? 1 : t); } // brilho que acompanha a troca de fatia
     ID2D1Factory* fac = nullptr; rt->GetFactory(&fac);
     ID2D1SolidColorBrush* br = nullptr;
     auto solid = [&](D2D1_COLOR_F col) { if (br) br->Release(); rt->CreateSolidColorBrush(col, &br); return br; };
@@ -2258,7 +2262,7 @@ static void RenderRing() {
 static void HideAltPopup() {
     g_ringHot = -2;
     if (!g_altWnd || !IsWindowVisible(g_altWnd) || g_ringClosing) return;
-    g_ringClosing = true; g_ringCloseAt = ui::NowMs(); // some com fade + leve escala; a janela é escondida no fim
+    g_ringClosing = true; g_ringCloseAt = ui::AnimMs(); // some com fade + leve escala; a janela é escondida no fim
     KillTimer(g_altWnd, 1); KillTimer(g_altWnd, 2);
     SetTimer(g_altWnd, 3, 16, nullptr);
 }
@@ -2279,7 +2283,7 @@ static void ShowAltPopup() {
     int x = max((int)mi.rcWork.left, min((int)mi.rcWork.right - S, (int)pt.x - S / 2));
     int y = max((int)mi.rcWork.top, min((int)mi.rcWork.bottom - S, (int)pt.y - S / 2));
     g_ringHot = -2;
-    g_ringAlpha = 0; g_ringShownAt = ui::NowMs(); g_ringHotAt = 0; g_ringClosing = false; KillTimer(g_altWnd, 3);
+    g_ringAlpha = 0; g_ringShownAt = ui::AnimMs(); g_ringHotAt = 0; g_ringClosing = false; KillTimer(g_altWnd, 3);
     SetWindowPos(g_altWnd, HWND_TOPMOST, x, y, S, S, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     RenderRing();
     SetTimer(g_altWnd, 1, 15, nullptr); // aparece suavemente
@@ -2294,20 +2298,20 @@ static LRESULT CALLBACK AltProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return RingHit(p) == -2 ? HTTRANSPARENT : HTCLIENT;
     }
     case WM_TIMER:
-        if (wp == 2) { RenderRing(); if (ui::NowMs() - g_ringHotAt > 160) KillTimer(h, 2); return 0; } // troca de fatia
+        if (wp == 2) { RenderRing(); if (ui::AnimMs() - g_ringHotAt > 160) KillTimer(h, 2); return 0; } // troca de fatia
         if (wp == 3) { // fechando
-            float u = (float)((ui::NowMs() - g_ringCloseAt) / 120.0);
+            float u = (float)((ui::AnimMs() - g_ringCloseAt) / 120.0);
             if (u >= 1) { KillTimer(h, 3); g_ringClosing = false; ShowWindow(h, SW_HIDE); return 0; }
             g_ringAlpha = (BYTE)(255 * (1 - u)); RenderRing(); return 0;
         }
-        { float t = (float)((ui::NowMs() - g_ringShownAt) / (ui::ReducedMotion() ? 150.0 : 180.0)); g_ringAlpha = (BYTE)(255 * ui::EaseOut(t > 1 ? 1 : t)); }
+        { float t = (float)((ui::AnimMs() - g_ringShownAt) / (ui::ReducedMotion() ? 150.0 : 180.0)); g_ringAlpha = (BYTE)(255 * ui::EaseOut(t > 1 ? 1 : t)); }
         RenderRing();
         if (g_ringAlpha == 255) KillTimer(h, 1);
         return 0;
     case WM_MOUSEMOVE: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         int hot = RingHit(p);
-        if (hot != g_ringHot && !g_ringClosing) { g_ringHot = hot; g_ringHotAt = ui::NowMs(); RenderRing(); SetTimer(h, 2, 16, nullptr); } // a fatia nova acende em ~150 ms
+        if (hot != g_ringHot && !g_ringClosing) { g_ringHot = hot; g_ringHotAt = ui::AnimMs(); RenderRing(); SetTimer(h, 2, 16, nullptr); } // a fatia nova acende em ~150 ms
         TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, h, 0};
         TrackMouseEvent(&tme);
         return 0;
@@ -2887,7 +2891,8 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
        kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, // ilha no topo
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
-       kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63 };
+       kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63,
+       kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes }; // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
 
 
@@ -2957,7 +2962,12 @@ static std::wstring g_setQuery;      // texto da busca
 static bool g_searchFocus;           // o campo de busca recebe as teclas
 static double g_savedT = -1e9;       // quando o aviso "Salvo" caiu
 static std::wstring g_savedText;
-static bool g_confirmUninst;         // confirmação "Desinstalar o Vizu?"
+enum { kAskNone, kAskUninst, kAskReset };
+static int g_ask;                    // confirmação aberta: "Desinstalar o Vizu?" ou "Redefinir ajustes?"
+static int g_askFrom;                // controle que tinha o foco antes dela
+struct SetHist { int nav, page; float scroll; };
+static std::vector<SetHist> g_hist;  // páginas visitadas (voltar e avançar)
+static size_t g_histAt;
 static double g_pageT0 = -1e9;       // troca de página: as linhas entram subindo
 static float g_lensFrom, g_lensTo; static double g_lensT0 = -1e9; // lente da seleção (mola)
 static std::vector<int> g_searchHitPage; // página de cada resultado da busca
@@ -2968,11 +2978,12 @@ static int g_capLast; // qual atalho falhou
 enum { kTip0 = 0x2000, kTipLast = kTip0 + 255 }; // botões "i" com dica: um por linha, na ordem do desenho
 static std::vector<std::wstring> g_setTips;      // texto de cada dica do último quadro
 static std::wstring g_tipText; static D2D1_RECT_F g_tipAt; static bool g_tipSide; // dica visível (esmaece ao sair)
-struct SetFoc { int id; D2D1_RECT_F r; bool scroll; };
+struct SetFoc { int id; D2D1_RECT_F r; bool scroll; int grp; bool sel; }; // grp: opções de um mesmo seletor (uma parada só no Tab); sel: a escolhida
 static std::vector<SetFoc> g_setFocs;            // controles na ordem do Tab, inclusive os que rolaram para fora
 static int g_setFocus;                           // controle com o foco do teclado (0 = nenhum)
 static int g_setPress;                           // controle em que o botão do mouse desceu
 static int g_dragId, g_dragVal;                  // deslizante sendo arrastado e o valor ainda não gravado
+static const float kSetMinW = 820, kSetMinH = 560; // menor tamanho da janela, em px a 100%
 static bool SettingsNarrow(float w, float s) { return w < 720 * s; } // menu recolhe sozinho, cartões em menos colunas
 
 // ---------- atalhos globais (OCR e Limpeza): DWORD = modificadores << 16 | tecla virtual ----------
@@ -3231,6 +3242,34 @@ static void SliderCommit(int id, int v) { // soltou o deslizante
     if (v == SliderGet(id)) return;
     PresetTouched(id); SliderPut(id, v); SetToast(T(L"Salvo", L"Saved", L"Guardado"));
 }
+// ---------- voltar e avançar entre as páginas ----------
+static void SettingsShow(const SetHist& e) {
+    if (g_capHot) CaptureHotkey(g_capHot);
+    g_setNav = e.nav; g_setPage = e.page; g_setScroll = e.scroll; g_setQuery.clear(); g_searchFocus = false; g_pageT0 = ui::AnimMs();
+    // o foco do teclado acompanha a página (e fica no botão Voltar ou Avançar enquanto ele responder)
+    if (g_setFocus && !(g_setFocus == kNavBack && g_histAt > 0) && !(g_setFocus == kNavFwd && g_histAt + 1 < g_hist.size())) g_setFocus = e.page ? (int)kBack : kNav0 + e.nav;
+}
+static void SettingsGo(int nav, int page) { // abre uma página nova; a rolagem da atual fica guardada
+    if (g_hist.empty()) { g_hist.push_back({g_setNav, g_setPage, 0}); g_histAt = 0; }
+    g_hist[g_histAt].scroll = g_setScroll;
+    if (nav != g_setNav || page != g_setPage) {
+        g_hist.resize(g_histAt + 1);
+        g_hist.push_back({nav, page, 0}); g_histAt = g_hist.size() - 1;
+    }
+    SettingsShow({nav, page, 0});
+}
+static bool SettingsCanStep(int d) { return d < 0 ? g_histAt > 0 || !g_setQuery.empty() : g_histAt + 1 < g_hist.size() && g_setQuery.empty(); }
+static void SettingsStep(int d) { // -1 = voltar, 1 = avançar
+    if (!SettingsCanStep(d)) return;
+    if (g_setQuery.empty()) { g_hist[g_histAt].scroll = g_setScroll; g_histAt += d; }
+    SettingsShow(g_hist.empty() ? SetHist{g_setNav, g_setPage, 0} : g_hist[g_histAt]); // na busca, voltar só sai da busca
+}
+static void SettingsAsk(int what) { // confirmação em vidro; pelo teclado o foco vai para Cancelar e depois volta
+    if (what) { g_askFrom = g_setFocus; if (g_setFocus) g_setFocus = kUninstNo; }
+    else { if (g_setFocus) g_setFocus = g_askFrom; g_askFrom = 0; }
+    g_ask = what;
+}
+static void RestartSelf(const wchar_t* args = L"");
 static void SettingsActionImpl(int id) {
     if (g_searchFocus && id != kSearchBox) g_searchFocus = false; // clicar fora tira o foco da busca
     if (g_capHot && id != kHkOcr && id != kHkClean && id != kHkRec) CaptureHotkey(g_capHot); // clicar em outro lugar cancela a captura
@@ -3245,7 +3284,17 @@ static void SettingsActionImpl(int id) {
     case kKeysReset: // os três atalhos globais voltam ao padrão do Vizu
         WriteDword(L"OcrHotkey", kOcrHotkeyDefault); WriteDword(L"CleanHotkey", 0); WriteDword(L"RecHotkey", kRecHotkeyDefault);
         g_capFail = false; RegisterGlobalHotkeys(); SetToast(T(L"Atalhos restaurados", L"Shortcuts restored", L"Atajos restaurados")); return;
-    case kUninstNo: g_confirmUninst = false; return;
+    case kUninstNo: SettingsAsk(kAskNone); return;
+    case kNavBack: SettingsStep(-1); return;
+    case kNavFwd: SettingsStep(1); return;
+    case kBtnMax: ShowWindow(g_settingsWnd, IsZoomed(g_settingsWnd) ? SW_RESTORE : SW_MAXIMIZE); return;
+    case kAnim0: case kAnim1: case kAnim2: g_cfg.animSpeed = (DWORD)(id - kAnim0); ui::SetAnimSpeed(kAnimRate[g_cfg.animSpeed]); break;
+    case kBtnReset: SettingsAsk(kAskReset); return;
+    case kResetYes: // o Vizu reinicia: a instância nova apaga os ajustes (ResetSettings) e abre como recém-instalada
+        g_ask = kAskNone;
+        if (g_clock.docked) ClockDock(false); // devolve o relógio do Windows à barra
+        RestartSelf(L"/reset-settings /settings");
+        return;
     case kTogChat: g_clock.chat = !g_clock.chat; WriteDword(L"ClockChat", g_clock.chat); ClockSync(); return;
     case kChatEdit: EditChatButton(g_settingsWnd); return;
     case kTogOcrBtn: g_clock.ocrBtn = !g_clock.ocrBtn; WriteDword(L"ClockOcr", g_clock.ocrBtn); ClockSync(); return;
@@ -3253,12 +3302,14 @@ static void SettingsActionImpl(int id) {
     case kTogRecBtn: g_clock.recBtn = !g_clock.recBtn; WriteDword(L"ClockRec", g_clock.recBtn); ClockSync(); return;
     case kRecOpen: OpenRecordBar(); return;
     case kAdv0: case kAdv1: case kAdv2: case kAdv3: case kAdv4: case kAdv5: g_advOpen[id - kAdv0] = !g_advOpen[id - kAdv0]; return;
-    case kLinkAbout: case kLinkThanks: g_setPage = id == kLinkAbout ? 1 : 2; g_setScroll = 0; return;
-    case kLinkTerms: g_setPage = 3; g_setScroll = 0; return;
-    case kBack: g_setPage = 0; g_setScroll = 0; return;
-    case kBtnUninstall: g_confirmUninst = true; return; // v20: primeiro a confirmação em vidro
+    case kLinkAbout: case kLinkThanks: SettingsGo(g_setNav, id == kLinkAbout ? 1 : 2); return;
+    case kLinkTerms: SettingsGo(g_setNav, 3); return;
+    case kBack: // de volta à página de onde veio, na mesma altura
+        if (g_histAt && g_histAt < g_hist.size() && g_hist[g_histAt - 1].nav == g_setNav && !g_hist[g_histAt - 1].page) SettingsStep(-1); else SettingsGo(g_setNav, 0);
+        return;
+    case kBtnUninstall: SettingsAsk(kAskUninst); return; // v20: primeiro a confirmação em vidro
     case kUninstYes: { // o desinstalador pergunta antes e fecha o Vizu
-        g_confirmUninst = false;
+        g_ask = kAskNone;
         wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
         DestroyWindow(g_settingsWnd);
         ShellExecuteW(nullptr, L"open", exe, L"/uninstall", nullptr, SW_SHOWNORMAL);
@@ -3450,7 +3501,7 @@ static bool SilentAction(int id) {
     if ((id >= kNav0 && id <= kNav7) || (id >= kSearch0 && id <= kSearchLast) || (id >= kAdv0 && id <= kAdv5)) return true;
     if (id >= kTip0 && id <= kTipLast) return true; // dica: não faz nada
     switch (id) {
-    case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kLinkAbout: case kLinkThanks: case kLinkTerms:
+    case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kBtnReset: case kResetYes: case kNavBack: case kNavFwd: case kBtnMax: case kLinkAbout: case kLinkThanks: case kLinkTerms:
     case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kHkOcr: case kHkClean: case kHkRec: case kBtnFolder: case kBtnFolders:
     case kBtnQuit: case kInspect: case kChatEdit: case kOcrLang: case kAiPreview: case kTheftHist: case kBtnUpdate: case kBtnLiteUpgrade: case kSte:
     case kPrimao: case kAiInstall: case kUiFont: case kClockFont: case kWcFont: case kWcCol0: case kWcCol1: case kWcCol2: case kCalBox: case kCalNum:
@@ -3465,8 +3516,7 @@ static void SettingsAction(int id) {
         if (i < g_searchHitPage.size()) id = kNav0 + g_searchHitPage[i]; else return;
     }
     if (id >= kNav0 && id <= kNav7) { // troca de página
-        if (g_capHot) CaptureHotkey(g_capHot);
-        g_setNav = id - kNav0; g_setPage = 0; g_setScroll = 0; g_setQuery.clear(); g_searchFocus = false; g_pageT0 = ui::NowMs();
+        SettingsGo(id - kNav0, 0);
         return;
     }
     bool neonCrispy = id >= kNeon0 && id <= kNeon5 && g_cfg.themeMode == ui::kThemeCrispy;
@@ -3503,6 +3553,8 @@ static std::vector<SIdx> SearchIndex() {
         {kPgGeral, T(L"Desinstalar o Vizu", L"Uninstall Vizu", L"Desinstalar Vizu"), nullptr},
         {kPgGeral, T(L"Tema", L"Theme", L"Tema"), nullptr},
         {kPgGeral, T(L"Cor de destaque", L"Accent color", L"Color de acento"), nullptr},
+        {kPgGeral, T(L"Velocidade da animação", L"Animation speed", L"Velocidad de la animación"), nullptr},
+        {kPgGeral, T(L"Redefinir ajustes", L"Reset settings", L"Restablecer ajustes"), T(L"Sistema", L"System", L"Sistema")},
         {kPgGeral, T(L"Procurar atualizações", L"Check for updates", L"Buscar actualizaciones"), nullptr},
         {kPgGeral, T(L"Sobre o programa", L"About", L"Acerca del programa"), nullptr},
         {kPgGeral, T(L"Agradecimentos", L"Thanks", L"Agradecimientos"), nullptr},
@@ -3578,9 +3630,10 @@ static void PaintSettings(HWND h) {
     bool inScroll = false; // desenhando a parte rolável
     bool noHit = false;    // linha desativada: aparece esmaecida e não responde
     D2D1_RECT_F ringR = {}; float ringRad = 0; // contorno do controle com o foco do teclado
+    int grp = 0, grpSel = 0; // seletor sendo desenhado e a opção escolhida nele
     auto hitR = [&](int id, D2D1_RECT_F r, D2D1_RECT_F ring, float rad) {
         if (noHit) return false;
-        g_setFocs.push_back({id, r, inScroll});
+        g_setFocs.push_back({id, r, inScroll, grp, grp && id == grpSel});
         if (id == g_setFocus) { ringR = ring; ringRad = rad; }
         if (r.bottom <= clipTop) return false;
         if (r.top < clipTop) r.top = clipTop;
@@ -3612,7 +3665,7 @@ static void PaintSettings(HWND h) {
             p.Fill(D2D1::RectF(gx, gy, gx + gs, gy + 1), 0, ui::Rgba(0xFFFFFF, 0.04f * fade));
         }
     }
-    const bool narrow = SettingsNarrow(sz.width, s);
+    const bool narrow = SettingsNarrow(sz.width, s), zoomed = IsZoomed(h);
     const bool navMini = g_navMini || (narrow && !g_searchFocus && g_setQuery.empty()); // janela estreita: só ícones; a busca abre o menu
     const float navW = g_setAnim.Get(0x50000, navMini ? 64.0f : 232.0f, 260, true, true) * s;
     const float mini = (232 * s - navW) / (168 * s); // 0 aberta .. 1 recolhida
@@ -3655,12 +3708,14 @@ static void PaintSettings(HWND h) {
             if (th.neon) { D2D1_COLOR_F c = acc; c.a = 0.5f; p.Stroke(q, 8 * s, c, 1 * s); }
             else if (!th.dark && !claro) p.Stroke(q, 8 * s, line, 1 * s);
         }
+        grp = id0; grpSel = id0 + sel;
         for (size_t i = 0; i < l.size(); ++i) {
             D2D1_RECT_F q = D2D1::RectF(x, b.top + 3 * s, x + w[i], b.bottom - 3 * s);
             bool hh = hitR(id0 + (int)i, D2D1::RectF(q.left, b.top - 6 * s, q.right, b.bottom + 6 * s), q, 8 * s), cur = (int)i == sel;
             p.Text(l[i], q, 12.5f, cur ? th.segText : hh ? th.text : th.text2, cur ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
             x += w[i];
         }
+        grp = 0;
         return b.left;
     };
     // Chave 42 x 26. Só o preenchimento muda: sem OFF/ON.
@@ -3739,6 +3794,7 @@ static void PaintSettings(HWND h) {
             if (th.neon) p.Neon(lens, 11 * s, 0.6f);
             p.Fill(lens, 11 * s, acc);
         }
+        grp = kNav0; grpSel = kNav0 + g_setNav;
         for (int i = 0; i < kPgCount; ++i) {
             D2D1_RECT_F it = D2D1::RectF(ix, yy + i * 40 * s, ir, yy + i * 40 * s + 38 * s);
             bool cur = g_setQuery.empty() && i == g_setNav, hh = hitR(kNav0 + i, it, it, 11 * s);
@@ -3748,6 +3804,7 @@ static void PaintSettings(HWND h) {
             p.Feather(kIco[i], ib, 17 * s, fg, cur ? 2.0f : 1.7f);
             if (mini < 0.5f) p.Text(PageName(i), D2D1::RectF(it.left + 41 * s, it.top, it.right - 6 * s, it.bottom), 13.5f, fg, cur ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
         }
+        grp = 0;
         if (mini < 0.5f) { // rodapé
             p.Text(T(L"Tudo atualizado", L"All up to date", L"Todo actualizado"), D2D1::RectF(24 * s, sz.height - 44 * s, ir - 36 * s, sz.height - 28 * s), 12, th.text2);
             p.Text(L"by CrispyPixel", D2D1::RectF(24 * s, sz.height - 28 * s, ir - 36 * s, sz.height - 12 * s), 12, th.text2);
@@ -3764,23 +3821,30 @@ static void PaintSettings(HWND h) {
         }
     }
 
-    // ---------- barra do topo, fixa: "Estilo de uso" e fechar ----------
+    // ---------- barra do topo, fixa: voltar e avançar, "Estilo de uso", maximizar e fechar ----------
     {
         p.Fill(D2D1::RectF(cl, topH - 1 * s, sz.width, topH), 0, line);
         if (!g_lite) {
             const wchar_t* lab = T(L"Estilo de uso", L"Usage style", L"Estilo de uso");
             std::vector<std::wstring> names = {T(L"Essencial", L"Essential", L"Esencial"), T(L"Designer", L"Designer", L"Diseñador"), T(L"Personalizado", L"Custom", L"Personalizado")};
             std::vector<float> w; float segW = segWidth(names, w), lw = p.Measure(lab, 13, DWRITE_FONT_WEIGHT_MEDIUM) + 14 * s;
-            float room = sz.width - 60 * s - cl - 20 * s;
+            const float left = cl + 92 * s, room = sz.width - 96 * s - left;
             if (lw + segW > room) lw = 0; // sem espaço: fica só o seletor
-            float right = cl + 20 * s + (room + lw + segW) / 2;
+            float right = left + (room + lw + segW) / 2;
             if (lw > 0) p.Text(lab, D2D1::RectF(right - segW - lw, 0, right - segW, topH), 13, th.text2, DWRITE_FONT_WEIGHT_MEDIUM);
             segment(right, topH / 2, names, g_preset, kPreset0);
         }
-        D2D1_RECT_F close = D2D1::RectF(sz.width - 48 * s, 14 * s, sz.width - 16 * s, 46 * s);
-        bool ch = hitR(kBtnClose, close, close, 16 * s);
-        if (ch) p.Fill(close, 16 * s, card2);
-        p.Feather("M18 6L6 18M6 6l12 12", close, 16 * s, ch ? th.text : th.text2, 1.7f);
+        auto round = [&](int id, float x, const char* d, bool on) { // botão redondo de 32 px; desativado não responde
+            const D2D1_RECT_F q = D2D1::RectF(x, 14 * s, x + 32 * s, 46 * s);
+            const bool hh = on && hitR(id, q, q, 16 * s);
+            if (hh) p.Fill(q, 16 * s, card2);
+            D2D1_COLOR_F c = hh ? th.text : th.text2; if (!on) c.a *= 0.35f;
+            p.Feather(d, q, 16 * s, c, 1.7f);
+        };
+        round(kNavBack, cl + 14 * s, "M15 18l-6-6 6-6", SettingsCanStep(-1));
+        round(kNavFwd, cl + 50 * s, "M9 18l6-6-6-6", SettingsCanStep(1));
+        round(kBtnMax, sz.width - 84 * s, zoomed ? "M8 8h12v12H8zM16 8V4H4v12h4" : "M5 5h14v14H5z", true);
+        round(kBtnClose, sz.width - 48 * s, "M18 6L6 18M6 6l12 12", true);
     }
     drawRing();
 
@@ -3807,7 +3871,7 @@ static void PaintSettings(HWND h) {
         int id = kTip0 + (int)g_setTips.size(); g_setTips.push_back(lab.tip);
         D2D1_RECT_F q = D2D1::RectF(cx - 9 * s, cy - 9 * s, cx + 9 * s, cy + 9 * s);
         bool hh = hitR(id, D2D1::RectF(cx - 14 * s, cy - 16 * s, cx + 14 * s, cy + 16 * s), q, 9 * s);
-        p.Feather("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 16v-5M12 8h.01", q, 15 * s, hh ? th.text : th.text2, 1.8f);
+        p.TipIcon(q, hh);
         if (hh || id == g_setFocus) { g_tipText = lab.tip; g_tipAt = q; g_tipSide = false; }
     };
     int secNo = 0;
@@ -3866,17 +3930,11 @@ static void PaintSettings(HWND h) {
         SliderDef d; if (!SliderFor(idMinus, d)) return;
         std::wstring unit = v.substr(min(v.size(), v.find_last_of(L"0123456789") + 1));
         int cur = g_dragId == idMinus ? g_dragVal : SliderGet(idMinus);
-        float numW = max(42 * s, p.Measure(std::to_wstring(d.hi) + unit, 13) + 4 * s), tw = (narrow ? 112 : 168) * s, cy = (r.top + r.bottom) / 2;
+        float numW = max(42 * s, p.Measure(std::to_wstring(d.hi) + unit, 13) + 4 * s), tw = (narrow ? 112 : 168) * s;
         D2D1_RECT_F q = rbox(r, tw + 12 * s + numW, 28);
         D2D1_RECT_F tr = D2D1::RectF(q.left, q.top, q.left + tw, q.bottom);
         bool hh = hitR(idMinus, tr, tr, 8 * s) || g_dragId == idMinus;
-        float k = max(0.0f, min(1.0f, (float)(cur - d.lo) / (float)max(1, d.hi - d.lo))), kx = tr.left + 10 * s + (tw - 20 * s) * k;
-        D2D1_RECT_F bar = D2D1::RectF(tr.left, cy - 2.5f * s, tr.right, cy + 2.5f * s);
-        p.Fill(bar, 2.5f * s, rail);
-        p.Fill(D2D1::RectF(bar.left, bar.top, kx, bar.bottom), 2.5f * s, acc);
-        float rad = (10 + 1.2f * p.A(idMinus * 4 + 1, hh && g_setDown ? 1.0f : 0.0f, 140, false, true)) * s;
-        p.Fill(D2D1::RectF(kx - rad - 0.5f * s, cy - rad + 0.5f * s, kx + rad + 0.5f * s, cy + rad + 1.5f * s), rad, ui::Rgba(0x000000, 0.28f));
-        p.Fill(D2D1::RectF(kx - rad, cy - rad, kx + rad, cy + rad), rad, claro ? ui::Rgba(0xFFFFFF) : th.knob);
+        p.Slider(tr, (float)(cur - d.lo) / (float)max(1, d.hi - d.lo), hh && g_setDown, rail, claro ? ui::Rgba(0xFFFFFF) : th.knob, idMinus);
         p.Text(std::to_wstring(cur) + unit, D2D1::RectF(tr.right + 12 * s, r.top, q.right, r.bottom), 13, th.text, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING);
     };
     auto rseg = [&](D2D1_RECT_F r, float, const std::vector<std::wstring>& l, int sel, int id0) { ctlL = segment(r.right - 16 * s, (r.top + r.bottom) / 2, l, sel, id0); };
@@ -4080,6 +4138,7 @@ static void PaintSettings(HWND h) {
                 rlabel(r, T(L"Cores do Pomodoro", L"Pomodoro colors", L"Colores del Pomodoro"), T(L"Foco / pausa", L"Focus / break", L"Enfoque / pausa"));
                 D2D1_RECT_F box = rbox(r, 3 * 50 * s);
                 float cy = (box.top + box.bottom) / 2;
+                grp = kPomoC0; grpSel = kPomoC0 + (int)g_clock.pomoColors;
                 for (int i = 0; i < 3; ++i) {
                     float px = box.left + i * 50 * s + 6 * s;
                     D2D1_RECT_F all = D2D1::RectF(px - 4 * s, cy - 15 * s, px + 42 * s, cy + 15 * s);
@@ -4089,6 +4148,7 @@ static void PaintSettings(HWND h) {
                     p.Fill(D2D1::RectF(px + 19 * s, cy - 11 * s, px + 27 * s, cy + 11 * s), 0, ui::Rgba(kPomoPairs[i][1]));
                     if (sel || hh) p.Stroke(all, 15 * s, sel ? th.text : th.text2, 1.4f * s);
                 }
+                grp = 0;
             }});
         }
         advanced(rows, kSecTime, std::move(adv));
@@ -4121,12 +4181,12 @@ static void PaintSettings(HWND h) {
         dep(isle, {150 * s, 0, [&](D2D1_RECT_F r) { // formato: dois cartões com miniatura
             const float gap = 12 * s, cw = (r.right - r.left - 32 * s - gap) / 2;
             const wchar_t* names[2] = {L"Notch", T(L"Pílula", L"Pill", L"Píldora")};
+            grp = kIsleForm0; grpSel = kIsleForm0 + IslandPill();
             for (int i = 0; i < 2; ++i) {
                 float cx = r.left + 16 * s + i * (cw + gap);
                 D2D1_RECT_F q = D2D1::RectF(cx, r.top + 14 * s, cx + cw, r.bottom - 14 * s), f = D2D1::RectF(q.left + 5 * s, q.top + 5 * s, q.right - 5 * s, q.top + 89 * s);
                 const bool sel = IslandPill() == (i == 1), hh = hitR(kIsleForm0 + i, q, q, 14 * s);
-                if (hh && !sel) p.Fill(q, 14 * s, card2);
-                if (sel) { if (th.neon) p.Neon(q, 14 * s, 0.6f); p.Stroke(q, 14 * s, acc, 2 * s); }
+                p.ThumbCard(q, f.bottom, names[i], sel, hh, card2);
                 p.Fill(f, 10 * s, field); if (claro) p.Stroke(f, 10 * s, line, 1 * s);
                 auto ink = [&](float a) { D2D1_COLOR_F c = th.text; c.a *= a; return c; };
                 float mx = (f.left + f.right) / 2;
@@ -4138,8 +4198,8 @@ static void PaintSettings(HWND h) {
                     if (SUCCEEDED(rt->CreateSolidColorBrush(lit, &b))) { rt->FillGeometry(g, b); b->Release(); }
                     g->Release();
                 }
-                p.Text(names[i], D2D1::RectF(q.left, f.bottom + 2 * s, q.right, q.bottom - 2 * s), 12.5f, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
+            grp = 0;
         }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), nullptr); rseg(r, 0, {T(L"Ao clicar", L"On click", L"Al hacer clic"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor")}, IslandHover() ? 1 : 0, kIsleOpen0); }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Vale para a ilha fechada e para a aberta", L"Applies to the closed and the open island", L"Vale para la isla cerrada y para la abierta")); rstep(r, kIsleSizeMinus, kIsleSizePlus, std::to_wstring(IslandSize()) + L"%"); }}),
@@ -4196,7 +4256,7 @@ static void PaintSettings(HWND h) {
             int id = kTip0 + (int)g_setTips.size(); g_setTips.push_back(wc[i].tip);
             D2D1_RECT_F ti = D2D1::RectF(cx - 9 * s, cy - 9 * s, cx + 9 * s, cy + 9 * s);
             bool th2 = hitR(id, D2D1::RectF(cx - 14 * s, cy - 14 * s, cx + 14 * s, cy + 14 * s), ti, 9 * s);
-            p.Feather("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 16v-5M12 8h.01", ti, 15 * s, th2 ? th.text : th.text2, 1.8f);
+            p.TipIcon(ti, th2);
             if (th2 || id == g_setFocus) { g_tipText = wc[i].tip; g_tipAt = ti; g_tipSide = false; }
         }
     }}};
@@ -4310,6 +4370,7 @@ static void PaintSettings(HWND h) {
                 D2D1_RECT_F box = rbox(r, 6 * 30 * s);
                 float d = 22 * s, cy = (box.top + box.bottom) / 2;
                 UINT rainColors[5] = {0x0E1014, 0xFF6633, 0x00FF88, 0x00AAFF, 0xFF0066};
+                grp = kRainColor0; grpSel = kRainColorCustom; for (int i = 0; i < 5; ++i) if (g_cfg.rainColor == rainColors[i]) grpSel = kRainColor0 + i;
                 for (int i = 0; i < 5; ++i) {
                     float cx = box.left + 6 * s + i * 30 * s;
                     D2D1_RECT_F rr = D2D1::RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2);
@@ -4322,6 +4383,7 @@ static void PaintSettings(HWND h) {
                 float cx = box.left + 6 * s + 5 * 30 * s;
                 D2D1_RECT_F rr = D2D1::RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2);
                 bool hh = hit(kRainColorCustom, D2D1::RectF(rr.left - 4 * s, rr.top - 4 * s, rr.right + 4 * s, rr.bottom + 4 * s));
+                grp = 0;
                 bool sel = std::find(rainColors, rainColors + 5, (UINT)g_cfg.rainColor) == rainColors + 5;
                 p.Fill(rr, d / 2, sel ? ui::Rgba(g_cfg.rainColor) : line);
                 p.Text(L"RGB", D2D1::RectF(rr.left - 6 * s, rr.top, rr.right + 6 * s, rr.bottom), 8.5f, sel ? ui::Rgba(0x0E1014) : th.text, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -4437,26 +4499,27 @@ static void PaintSettings(HWND h) {
                     {L"Windows", 0xE4E9F1, 0xFFFFFF, ui::SystemAccent(), ui::kThemeWindows}, {L"Vizu Classic", 0x2E333B, 0x4A4F57, 0xFF6633, ui::kThemeClassic},
                     {L"Vizu Crispy", 0x070708, 0x1C1D22, ui::NeonColor(), ui::kThemeCrispy}};
         float gap = 12 * s, cw = (r.right - r.left - 32 * s - (themeCols - 1) * gap) / themeCols;
+        grp = kTheme0; grpSel = g_cfg.themeMode == ui::kThemeClassic ? kTheme4 : kTheme0 + (int)g_cfg.themeMode;
         for (int i = 0; i < 5; ++i) {
             float cx = r.left + 16 * s + (i % themeCols) * (cw + gap), cy = r.top + 16 * s + (i / themeCols) * 116 * s;
             D2D1_RECT_F q = D2D1::RectF(cx, cy, cx + cw, cy + 102 * s), b = D2D1::RectF(cx + 4 * s, cy + 4 * s, cx + cw - 4 * s, cy + 66 * s);
             int id = tc[i].mode == ui::kThemeClassic ? kTheme4 : kTheme0 + tc[i].mode;
             bool sel = (int)g_cfg.themeMode == tc[i].mode, hh = hitR(id, q, q, 14 * s);
-            if (hh && !sel) p.Fill(q, 14 * s, card2);
-            if (sel) { if (th.neon) p.Neon(q, 14 * s, 0.6f); p.Stroke(D2D1::RectF(q.left - 1 * s, q.top - 1 * s, q.right + 1 * s, q.bottom + 1 * s), 15 * s, acc, 2 * s); }
+            p.ThumbCard(q, b.bottom, tc[i].name, sel, hh, card2);
             p.Fill(b, 10 * s, ui::Rgba(tc[i].bg));
             p.Stroke(b, 10 * s, line, 1 * s);
             float bw = b.right - b.left;
             p.Fill(D2D1::RectF(b.left + bw * 0.08f, b.top + 11 * s, b.left + bw * 0.57f, b.top + 18 * s), 3.5f * s, ui::Rgba(tc[i].panel));
             p.Fill(D2D1::RectF(b.left + bw * 0.08f, b.top + 24 * s, b.left + bw * 0.40f, b.top + 31 * s), 3.5f * s, ui::Rgba(tc[i].panel));
             p.Fill(D2D1::RectF(b.right - bw * 0.31f, b.bottom - 20 * s, b.right - bw * 0.08f, b.bottom - 9 * s), 5.5f * s, ui::Rgba(tc[i].acc));
-            p.Text(tc[i].name, D2D1::RectF(q.left, b.bottom + 2 * s, q.right, q.bottom - 2 * s), 12.5f, sel ? th.text : th.text2, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
+        grp = 0;
     }});
     rows.push_back(dep(g_cfg.themeMode == ui::kThemeCrispy, {RH, 0, [&](D2D1_RECT_F r) { // cor de destaque: amostras + RGB; só no Crispy
             rlabel(r, T(L"Cor de destaque", L"Accent color", L"Color de acento"), T(L"Muda o neon de toda a interface. Disponível no tema Crispy.", L"Changes the neon of the whole interface. Available in the Crispy theme.", L"Cambia el neón de toda la interfaz. Disponible en el tema Crispy."));
             D2D1_RECT_F box = rbox(r, 7 * 30 * s + 4 * s);
             float d = 22 * s, cy = (box.top + box.bottom) / 2;
+            grp = kNeon0; grpSel = kNeonRgb; for (int i = 0; i < 6; ++i) if (g_cfg.neon == kNeonPresets[i]) grpSel = kNeon0 + i;
             for (int i = 0; i < 7; ++i) {
                 float cx = box.left + 6 * s + i * 30 * s + d / 2;
                 D2D1_RECT_F rr = D2D1::RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2);
@@ -4469,7 +4532,13 @@ static void PaintSettings(HWND h) {
                 }
                 if (sel || hh) p.Stroke(D2D1::RectF(rr.left - 4 * s, rr.top - 4 * s, rr.right + 4 * s, rr.bottom + 4 * s), d / 2 + 4 * s, sel ? th.text : th.text2, 1.4f * s);
             }
+            grp = 0;
         }}));
+    rows.push_back(dep(!g_setAnim.reduced, {RH, 0, [&](D2D1_RECT_F r) {
+        rlabel(r, T(L"Velocidade da animação", L"Animation speed", L"Velocidad de la animación"),
+               g_setAnim.reduced ? T(L"O Windows está com as animações desligadas, e o Vizu respeita.", L"Animations are off in Windows, and Vizu follows that.", L"Windows tiene las animaciones desactivadas, y Vizu lo respeta.")
+                                 : T(L"Vale para as janelas, a ilha, os avisos e o menu do Alt.", L"Applies to windows, the island, notices and the Alt menu.", L"Vale para las ventanas, la isla, los avisos y el menú de Alt."));
+        rseg(r, 0, {T(L"Lenta", L"Slow", L"Lenta"), T(L"Normal", L"Normal", L"Normal"), T(L"Rápida", L"Fast", L"Rápida")}, (int)g_cfg.animSpeed, kAnim0); }}));
     drawSection(T(L"Aparência", L"Appearance", L"Apariencia"), rows);
     // SOBRE: versão, Sobre o programa e Agradecimentos
     rows = {
@@ -4479,8 +4548,10 @@ static void PaintSettings(HWND h) {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Agradecimentos", L"Thanks", L"Agradecimientos"), nullptr); rpill(r, kLinkThanks, T(L"Ver", L"View", L"Ver"), 80 * s); }},
     };
     drawSection(T(L"Sobre", L"About", L"Acerca de"), rows);
-    // SISTEMA: só Avançado
-    rows.clear();
+    // SISTEMA: Redefinir ajustes e Avançado
+    rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Redefinir ajustes", L"Reset settings", L"Restablecer ajustes"),
+        T(L"Volta tudo ao padrão do Vizu. Pede confirmação antes.", L"Returns everything to Vizu's defaults. Asks for confirmation first.", L"Vuelve todo al estándar de Vizu. Pide confirmación antes."));
+        rpill(r, kBtnReset, T(L"Redefinir\x2026", L"Reset\x2026", L"Restablecer\x2026"), 0, 2); }}};
     advanced(rows, kSecSys, {
         {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fonte da interface", L"Interface font", L"Fuente de la interfaz"), T(L"Qualquer fonte instalada no Windows", L"Any font installed in Windows", L"Cualquier fuente instalada en Windows")); rpill(r, kUiFont, g_uiFont.empty() ? std::wstring(DefaultUiFont()) : g_uiFont, 150 * s); }},
         {SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ícone na área de notificação", L"Notification area icon", L"Icono en el área de notificación"), T(L"Reiniciar ou encerrar com um clique", L"Restart or quit in one click", L"Reiniciar o salir con un clic")); rtoggle(kTogTray, r, g_cfg.tray); }},
@@ -4531,7 +4602,7 @@ static void PaintSettings(HWND h) {
     const float maxScroll = max(0.0f, g_setContentH - sz.height);
     if (g_setScroll > maxScroll + 0.5f) { g_setScroll = maxScroll; g_setAnim.busy = true; } // janela cresceu ou grupo recolheu
     if (maxScroll > 1) p.ScrollBar(D2D1::RectF(sz.width - 10 * s, topH + 8 * s, sz.width - 6 * s, sz.height - 24 * s), min(1.0f, g_setScroll / maxScroll), (sz.height - topH) / (g_setContentH - topH));
-    for (int i = 0; i < 2; ++i) // canto de redimensionar
+    for (int i = 0; i < 2 && !zoomed; ++i) // canto de redimensionar
         p.Feather(i ? "M23 14L14 23" : "M23 6L6 23", D2D1::RectF(sz.width - 16 * s, sz.height - 16 * s, sz.width - 4 * s, sz.height - 4 * s), 12 * s, th.text2, 2.6f);
     // ---------- dica: do "i" ou do nome da página com o menu recolhido ----------
     {
@@ -4539,20 +4610,18 @@ static void PaintSettings(HWND h) {
         if (navMini && !tipId) for (auto& e : g_setHits) if (e.first >= kNav0 && e.first <= kNav7 && (e.first == g_setHot || (!g_setHot && e.first == g_setFocus))) {
             tipId = e.first; g_tipText = PageName(e.first - kNav0); g_tipAt = e.second; g_tipSide = true;
         }
+        for (auto& e : g_setHits) if (!tipId && (e.first == kNavBack || e.first == kNavFwd || e.first == kBtnMax) && (e.first == g_setHot || (!g_setHot && e.first == g_setFocus))) { // nome dos botões do topo
+            tipId = e.first; g_tipAt = e.second; g_tipSide = false;
+            g_tipText = e.first == kNavBack ? T(L"Voltar", L"Back", L"Atrás") : e.first == kNavFwd ? T(L"Avançar", L"Forward", L"Adelante") : zoomed ? T(L"Restaurar", L"Restore", L"Restaurar") : T(L"Maximizar", L"Maximize", L"Maximizar");
+        }
         float k = g_setAnim.Get(0x50010, tipId ? 1.0f : 0.0f, 120);
         if (k > 0.01f && !g_tipText.empty()) {
-            float tw = min(246 * s, p.Measure(g_tipText, 12.5f) + 2 * s), hh = p.Paragraph(g_tipText, 0, 0, tw, 12.5f, th.text, false, 1.36f), w = tw + 24 * s, bh = hh + 18 * s;
-            float x = g_tipSide ? g_tipAt.right + 10 * s : (g_tipAt.left + g_tipAt.right) / 2 - w / 2, yy = g_tipSide ? (g_tipAt.top + g_tipAt.bottom - bh) / 2 : g_tipAt.top - 8 * s - bh;
-            if (yy < 8 * s) yy = g_tipAt.bottom + 8 * s; // sem espaço em cima
-            x = max(8 * s, min(sz.width - 8 * s - w, x));
-            D2D1_RECT_F q = D2D1::RectF(x, yy, x + w, yy + bh);
-            p.Fill(q, 11 * s, ui::Rgba(th.neon ? 0x1C1D22 : claro ? 0x1E2126 : 0x14161A, k)); p.Stroke(q, 11 * s, ui::Rgba(0xFFFFFF, 0.14f * k), 1 * s);
-            p.Paragraph(g_tipText, x + 12 * s, yy + 9 * s, tw, 12.5f, ui::Rgba(0xFFFFFF, k), true, 1.36f);
+            p.TipBox(g_tipText, g_tipAt, g_tipSide, sz, th.neon ? 0x1C1D22 : claro ? 0x1E2126 : 0x14161A, k);
         }
     }
     // ---------- aviso "Salvo": sobe da base e some em ~2 s ----------
     {
-        float age = (float)(g_setAnim.now - g_savedT);
+        float age = (float)(ui::NowMs() - g_savedT); // tempo de verdade: a velocidade da animação não muda quanto o aviso fica
         if (age >= 0 && age < 1900 && !g_savedText.empty()) {
             g_setAnim.busy = true;
             float k = g_setAnim.reduced ? 1.0f : min(1.0f, age / 300), up = 1 - (1 - k) * (1 - k) * (1 - k);
@@ -4566,28 +4635,32 @@ static void PaintSettings(HWND h) {
             rt->PopLayer();
         }
     }
-    // ---------- confirmação "Desinstalar o Vizu?" ----------
-    if (g_confirmUninst) {
+    // ---------- confirmação "Desinstalar o Vizu?" ou "Redefinir ajustes?" ----------
+    if (g_ask) {
+        const bool rst = g_ask == kAskReset; const int kYes = rst ? kResetYes : kUninstYes;
         g_setHits.clear(); g_setFocs.clear(); // só os dois botões respondem
         p.Fill(D2D1::RectF(0, 0, sz.width, sz.height), 0, ui::Rgba(0x050608, 0.6f));
-        float dw = min(420 * s, sz.width - 32 * s), dh = 200 * s, cx = sz.width / 2, cy = sz.height / 2;
+        float dw = min(420 * s, sz.width - 32 * s), dh = (rst ? 226 : 200) * s, cx = sz.width / 2, cy = sz.height / 2;
         D2D1_RECT_F d = D2D1::RectF(cx - dw / 2, cy - dh / 2, cx + dw / 2, cy + dh / 2);
         p.Fill(d, 20 * s, ui::Rgba(0x202329)); p.Stroke(d, 20 * s, ui::Rgba(0xFFFFFF, 0.14f), 1 * s);
-        p.Text(T(L"Desinstalar o Vizu?", L"Uninstall Vizu?", L"¿Desinstalar Vizu?"), D2D1::RectF(d.left + 32 * s, d.top + 32 * s, d.right - 32 * s, d.top + 60 * s), 22, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        p.Paragraph(T(L"Seus ajustes e atalhos serão apagados. Isso não pode ser desfeito.", L"Your settings and shortcuts will be erased. This can't be undone.", L"Tus ajustes y atajos se borrarán. Esto no se puede deshacer."),
+        p.Text(rst ? T(L"Redefinir ajustes?", L"Reset settings?", L"¿Restablecer ajustes?") : T(L"Desinstalar o Vizu?", L"Uninstall Vizu?", L"¿Desinstalar Vizu?"), D2D1::RectF(d.left + 32 * s, d.top + 32 * s, d.right - 32 * s, d.top + 60 * s), 22, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        p.Paragraph(rst ? T(L"Tudo volta ao padrão e o Vizu reinicia. Sua agenda, os arquivos da ilha, o idioma e os programas do menu do Alt continuam.",
+                            L"Everything returns to the defaults and Vizu restarts. Your agenda, island files, language and Alt menu programs stay.",
+                            L"Todo vuelve al estándar y Vizu se reinicia. Tu agenda, los archivos de la isla, el idioma y los programas del menú de Alt se quedan.") :
+                    T(L"Seus ajustes e atalhos serão apagados. Isso não pode ser desfeito.", L"Your settings and shortcuts will be erased. This can't be undone.", L"Tus ajustes y atajos se borrarán. Esto no se puede deshacer."),
                     d.left + 32 * s, d.top + 70 * s, dw - 64 * s, 14, ui::Rgba(0xBCC2CC));
         D2D1_RECT_F yes = D2D1::RectF(d.right - 32 * s - 124 * s, d.bottom - 24 * s - 40 * s, d.right - 32 * s, d.bottom - 24 * s);
         D2D1_RECT_F no = D2D1::RectF(yes.left - 10 * s - 110 * s, yes.top, yes.left - 10 * s, yes.bottom);
-        bool hn = hit(kUninstNo, no), hy = hit(kUninstYes, yes);
+        bool hn = hit(kUninstNo, no), hy = hit(kYes, yes);
         p.Fill(no, 10 * s, ui::Rgba(0xFFFFFF, hn ? 0.18f : 0.12f));
         p.Text(T(L"Cancelar", L"Cancel", L"Cancelar"), no, 14, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
         p.Fill(yes, 10 * s, ui::Rgba(hy ? 0xFF8A80 : 0xFF6B5E));
-        p.Text(T(L"Desinstalar", L"Uninstall", L"Desinstalar"), yes, 14, ui::Rgba(0x000000), DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+        p.Text(rst ? T(L"Redefinir", L"Reset", L"Restablecer") : T(L"Desinstalar", L"Uninstall", L"Desinstalar"), yes, 14, ui::Rgba(0x000000), DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
         ringRad = 0;
-        if (g_setFocus == kUninstNo || g_setFocus == kUninstYes) { D2D1_RECT_F f = g_setFocus == kUninstNo ? no : yes;
+        if (g_setFocus == kUninstNo || g_setFocus == kYes) { D2D1_RECT_F f = g_setFocus == kUninstNo ? no : yes;
             p.Stroke(D2D1::RectF(f.left - 4 * s, f.top - 4 * s, f.right + 4 * s, f.bottom + 4 * s), 14 * s, ui::Rgba(0xFFFFFF), 2 * s); }
     }
-    p.WindowFrame(D2D1::RectF(0, 0, sz.width, sz.height), th.neon && !th.glass ? 20 * s : 8 * s);
+    p.WindowFrame(D2D1::RectF(0, 0, sz.width, sz.height), zoomed ? 0 : th.neon && !th.glass ? 20 * s : 8 * s);
     if (openLayer) rt->PopLayer();
     rt->SetTransform(D2D1::IdentityMatrix());
     g_setSurf.End();
@@ -4608,20 +4681,45 @@ static void SettingsDrag(HWND h, POINT pt) { // deslizante: o valor acompanha o 
         return;
     }
 }
-static void SettingsTab(HWND h, bool back) { // próximo controle; rola até ele aparecer
-    int n = (int)g_setFocs.size(), at = -1;
-    int from = g_searchFocus ? (int)kSearchBox : g_setFocus;
-    for (int i = 0; i < n; ++i) if (g_setFocs[i].id == from) at = i;
-    at = at < 0 ? (back ? n - 1 : 0) : (at + (back ? n - 1 : 1)) % n;
-    const SetFoc& f = g_setFocs[at];
+static void SettingsFocus(HWND h, SetFoc f) { // põe o foco no controle e rola até ele aparecer
     g_setFocus = f.id; g_searchFocus = f.id == kSearchBox;
     if (f.scroll) {
         RECT rc; GetClientRect(h, &rc); float s = WndScale(h);
         if (f.r.top < 76 * s) g_setScroll -= 76 * s - f.r.top;
         else if (f.r.bottom > rc.bottom - 24 * s) g_setScroll += f.r.bottom - rc.bottom + 24 * s;
+        for (auto& e : g_setFocs) if (e.scroll) { if (e.id == f.id) g_setScroll = 0; break; } // o primeiro da página traz o título junto
         g_setScroll = max(0.0f, min(max(0.0f, g_setContentH - (float)rc.bottom), g_setScroll));
     }
     InvalidateRect(h, nullptr, FALSE);
+}
+static void SettingsTab(HWND h, bool back) { // próximo controle; um seletor inteiro é uma parada só, na opção escolhida
+    int n = (int)g_setFocs.size(), at = -1;
+    int from = g_searchFocus ? (int)kSearchBox : g_setFocus;
+    for (int i = 0; i < n; ++i) if (g_setFocs[i].id == from) at = i;
+    const int grp = at < 0 ? 0 : g_setFocs[at].grp;
+    for (int k = 0; k < n; ++k) { at = at < 0 ? (back ? n - 1 : 0) : (at + (back ? n - 1 : 1)) % n; if (!grp || g_setFocs[at].grp != grp) break; }
+    if (const int g = g_setFocs[at].grp) for (int i = 0, first = -1; i < n; ++i) if (g_setFocs[i].grp == g && (first < 0 || g_setFocs[i].sel)) first = at = i;
+    SettingsFocus(h, g_setFocs[at]);
+}
+static bool SettingsIsNav(int id) { return id >= kNav0 && id <= kNav7; }
+static void SettingsArrow(HWND h, WPARAM key) { // setas: o vizinho mais perto naquela direção
+    const SetFoc* c = nullptr; const SetFoc* best = nullptr; float low = 1e9f;
+    for (auto& f : g_setFocs) if (f.id == g_setFocus) c = &f;
+    if (!c) return;
+    const bool side = key == VK_LEFT || key == VK_RIGHT; const float dir = key == VK_LEFT || key == VK_UP ? -1.0f : 1.0f, s = WndScale(h);
+    const float cx = (c->r.left + c->r.right) / 2, cy = (c->r.top + c->r.bottom) / 2;
+    if (SettingsIsNav(c->id)) { if (key == VK_RIGHT) for (auto& f : g_setFocs) if (f.scroll) { SettingsFocus(h, f); return; } if (key == VK_RIGHT) return; } // do menu para a página
+    for (auto& f : g_setFocs) {
+        if (f.scroll != c->scroll || f.id == c->id || SettingsIsNav(f.id) != SettingsIsNav(c->id)) continue;
+        const float dx = (f.r.left + f.r.right) / 2 - cx, dy = (f.r.top + f.r.bottom) / 2 - cy;
+        const bool row = min(f.r.bottom, c->r.bottom) - max(f.r.top, c->r.top) > 0.5f * min(f.r.bottom - f.r.top, c->r.bottom - c->r.top); // na mesma linha
+        if (row != side || (side ? dx : dy) * dir <= 1 * s) continue;
+        const float cost = side ? fabsf(dx) : roundf(fabsf(dy) / (8 * s)) * 1e5f + fabsf(dx) + (f.id >= kTip0 ? 5e4f : 0); // na vertical, o controle vem antes do "i"
+        if (cost < low) { low = cost; best = &f; }
+    }
+    if (best && best->grp && best->grp != c->grp && !side) for (auto& f : g_setFocs) if (f.grp == best->grp && f.sel) { best = &f; break; } // entra no seletor pela opção escolhida, como no Tab
+    if (best) SettingsFocus(h, *best);
+    else if (key == VK_LEFT && c->scroll) for (auto& f : g_setFocs) if (f.id == kNav0 + g_setNav) { SettingsFocus(h, f); return; } // da página para o menu
 }
 static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -4630,19 +4728,30 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         ScreenToClient(h, &pt);
         RECT rc; GetClientRect(h, &rc);
         float s = WndScale(h);
+        if (IsZoomed(h)) return pt.y < 60 * s && !SettingsHitAt(pt) && !g_ask ? HTCAPTION : HTCLIENT; // maximizada: sem bordas
         int b = (int)(6 * s), c = (int)(20 * s);
         if (pt.x >= rc.right - c && pt.y >= rc.bottom - c) return HTBOTTOMRIGHT;
         int col = pt.x < b ? 0 : pt.x >= rc.right - b ? 2 : 1, row = pt.y < b ? 0 : pt.y >= rc.bottom - b ? 2 : 1;
         static const int edge[3][3] = {{HTTOPLEFT, HTTOP, HTTOPRIGHT}, {HTLEFT, HTCLIENT, HTRIGHT}, {HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT}};
         if (edge[row][col] != HTCLIENT) return edge[row][col];
-        return pt.y < 60 * s && !SettingsHitAt(pt) && !g_confirmUninst ? HTCAPTION : HTCLIENT;
+        return pt.y < 60 * s && !SettingsHitAt(pt) && !g_ask ? HTCAPTION : HTCLIENT;
     }
     case WM_GETMINMAXINFO: {
         float s = WndScale(h);
-        ((MINMAXINFO*)lp)->ptMinTrackSize = {(LONG)(600 * s), (LONG)(500 * s)};
+        MINMAXINFO* mm = (MINMAXINFO*)lp;
+        MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+        const LONG ww = mi.rcWork.right - mi.rcWork.left, wh = mi.rcWork.bottom - mi.rcWork.top;
+        mm->ptMinTrackSize = {min((LONG)(kSetMinW * s), ww - 40), min((LONG)(kSetMinH * s), wh - 40)}; // tela pequena ou escala alta: cabe na tela
+        mm->ptMaxPosition = {mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top}; mm->ptMaxSize = {ww, wh}; // maximizada, a barra de tarefas continua visível
         return 0;
     }
+    case WM_NCLBUTTONDBLCLK: if (wp == HTCAPTION) { SettingsAction(kBtnMax); return 0; } break; // duplo clique no topo
+    case WM_NCXBUTTONUP: case WM_XBUTTONUP: if (!g_ask && !g_capHot && !g_dragId) { SettingsAction(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? kNavBack : kNavFwd); InvalidateRect(h, nullptr, FALSE); } return TRUE; // botões laterais do mouse
+    case WM_APPCOMMAND: { const int c = GET_APPCOMMAND_LPARAM(lp); // teclas Voltar e Avançar do teclado
+        if ((c != APPCOMMAND_BROWSER_BACKWARD && c != APPCOMMAND_BROWSER_FORWARD) || g_ask || g_capHot || g_dragId) break;
+        SettingsAction(c == APPCOMMAND_BROWSER_BACKWARD ? kNavBack : kNavFwd); InvalidateRect(h, nullptr, FALSE); return TRUE; }
     case WM_EXITSIZEMOVE: { // guarda o tamanho, em px a 100%
+        if (IsZoomed(h)) return 0;
         RECT rc; GetClientRect(h, &rc); float s = WndScale(h);
         WriteDword(L"SettingsW", (DWORD)lroundf(rc.right / s)); WriteDword(L"SettingsH", (DWORD)lroundf(rc.bottom / s));
         return 0;
@@ -4685,7 +4794,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL: {
         RECT rc; GetClientRect(h, &rc);
         float viewH = (float)rc.bottom;
-        if (g_confirmUninst || g_dragId) return 0;
+        if (g_ask || g_dragId) return 0;
         g_setScroll = max(0.0f, min(max(0.0f, g_setContentH - viewH), g_setScroll - GET_WHEEL_DELTA_WPARAM(wp) * 0.6f));
         InvalidateRect(h, nullptr, FALSE);
         return 0;
@@ -4704,21 +4813,23 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_settingsWnd) InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
-        if (msg == WM_KEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT) && g_setFocus && !g_searchFocus) {
+        if (msg == WM_SYSKEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT) && !g_ask) { SettingsAction(wp == VK_LEFT ? kNavBack : kNavFwd); InvalidateRect(h, nullptr, FALSE); return 0; } // Alt + setas
+        if (msg == WM_KEYDOWN && (wp == VK_LEFT || wp == VK_RIGHT || ((wp == VK_UP || wp == VK_DOWN) && !SettingsIsNav(g_setFocus))) && g_setFocus && !g_searchFocus) {
             SliderDef d; bool live = false;
             for (auto& f : g_setFocs) if (f.id == g_setFocus) live = true;
-            if (live && SliderFor(g_setFocus, d)) { SettingsAction(d.id + (wp == VK_RIGHT)); InvalidateRect(h, nullptr, FALSE); return 0; }
+            if (live && SliderFor(g_setFocus, d) && (wp == VK_LEFT || wp == VK_RIGHT)) { SettingsAction(d.id + (wp == VK_RIGHT)); InvalidateRect(h, nullptr, FALSE); return 0; }
+            if (live) { SettingsArrow(h, wp); return 0; }
         }
-        if (msg == WM_KEYDOWN && wp == VK_ESCAPE && g_confirmUninst) { g_confirmUninst = false; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE && g_ask) { SettingsAsk(kAskNone); InvalidateRect(h, nullptr, FALSE); return 0; }
         if (msg == WM_KEYDOWN && wp == VK_ESCAPE && (g_searchFocus || !g_setQuery.empty())) { g_setQuery.clear(); g_searchFocus = false; g_setScroll = 0; InvalidateRect(h, nullptr, FALSE); return 0; }
-        if (msg == WM_KEYDOWN && wp == 'F' && GetKeyState(VK_CONTROL) < 0) { g_navMini = false; g_searchFocus = true; g_setFocus = 0; InvalidateRect(h, nullptr, FALSE); return 0; }
-        if (msg == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN) && !g_searchFocus && !g_confirmUninst) { // teclado: troca de página
+        if (msg == WM_KEYDOWN && wp == 'F' && GetKeyState(VK_CONTROL) < 0 && !g_ask) { g_navMini = false; g_searchFocus = true; g_setFocus = 0; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (msg == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN) && !g_searchFocus && !g_ask) { // sem foco ou no menu: troca de página
             int n = max(0, min((int)kPgCount - 1, g_setNav + (wp == VK_DOWN ? 1 : -1)));
             if (n != g_setNav) SettingsAction(kNav0 + n);
             if (g_setFocus) g_setFocus = kNav0 + n;
             InvalidateRect(h, nullptr, FALSE); return 0;
         }
-        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (g_setPage) { g_setPage = 0; g_setScroll = 0; InvalidateRect(h, nullptr, FALSE); } else CloseSettings(); return 0; }
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (g_setPage) { SettingsAction(kBack); InvalidateRect(h, nullptr, FALSE); } else CloseSettings(); return 0; }
         break;
     case WM_SYSCHAR: if (g_capHot) return 0; break; // sem bipe com Alt+tecla durante a captura
     case WM_CHAR: // v20: digitação no campo de busca
@@ -4726,7 +4837,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_BACK) { if (!g_setQuery.empty()) g_setQuery.pop_back(); }
         else if (wp >= 32 && g_setQuery.size() < 60) g_setQuery += (wchar_t)wp;
         else break;
-        g_setScroll = 0; g_pageT0 = ui::NowMs(); InvalidateRect(h, nullptr, FALSE); return 0;
+        g_setScroll = 0; g_pageT0 = ui::AnimMs(); InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE && g_capHot) { CaptureHotkey(g_capHot); InvalidateRect(h, nullptr, FALSE); } break;
     case WM_SIZE: // minimizada: o fundo escuro some junto; restaurada: volta
         if (g_dimWnd) ShowWindow(g_dimWnd, wp == SIZE_MINIMIZED ? SW_HIDE : SW_SHOWNOACTIVATE);
@@ -4741,7 +4852,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE: if (wp == 1 || !IsWindowVisible(h) || IsIconic(h)) DestroyWindow(h); else CloseSettings(); return 0; // wp = 1: fim da animação de fechar
-    case WM_DESTROY: g_setClosing = false; g_setAnim.m.clear(); KillTimer(h, ui::kAnimTick); if (g_capHot) CaptureHotkey(g_capHot); g_setPage = 0; g_setQuery.clear(); g_searchFocus = false; g_confirmUninst = false; g_lensT0 = -1e9; g_setSurf.Release(); g_setHits.clear(); g_setFocs.clear(); g_setFocus = g_setPress = g_dragId = 0; g_tipText.clear(); g_settingsWnd = nullptr; if (g_dimWnd) { DestroyWindow(g_dimWnd); g_dimWnd = nullptr; } return 0;
+    case WM_DESTROY: g_setClosing = false; g_setAnim.m.clear(); KillTimer(h, ui::kAnimTick); if (g_capHot) CaptureHotkey(g_capHot); g_setPage = 0; g_setQuery.clear(); g_searchFocus = false; g_ask = kAskNone; g_hist.clear(); g_histAt = 0; g_lensT0 = -1e9; g_setSurf.Release(); g_setHits.clear(); g_setFocs.clear(); g_setFocus = g_setPress = g_dragId = 0; g_tipText.clear(); g_settingsWnd = nullptr; if (g_dimWnd) { DestroyWindow(g_dimWnd); g_dimWnd = nullptr; } return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -4768,22 +4879,20 @@ static HWND ShowDim(HMONITOR mon) {
 }
 
 static void OpenSettings() {
-    if (g_settingsWnd) { ShowWindow(g_settingsWnd, SW_RESTORE); SetForegroundWindow(g_settingsWnd); return; }
+    if (g_settingsWnd) { if (IsIconic(g_settingsWnd)) ShowWindow(g_settingsWnd, SW_RESTORE); SetForegroundWindow(g_settingsWnd); return; }
     POINT pt; GetCursorPos(&pt);
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
-    UINT dpi = 96;
-    if (HWND fg = GetForegroundWindow()) dpi = GetDpiForWindow(fg);
-    float s = dpi / 96.0f;
-    float sw = max(600.0f, min(4000.0f, (float)ReadDword(L"SettingsW", 980))) * s, sh = max(500.0f, min(4000.0f, (float)ReadDword(L"SettingsH", 700))) * s; // último tamanho usado
-    int w = min((int)sw, (int)(mi.rcWork.right - mi.rcWork.left - 40)), h = min((int)sh, (int)(mi.rcWork.bottom - mi.rcWork.top - 40));
-    g_pageT0 = ui::NowMs();
-    g_setScroll = 0;
-    g_setHot = 0;
     if (g_dimWnd) DestroyWindow(g_dimWnd);
     g_dimWnd = ShowDim(mon);
-    g_settingsWnd = CreateWindowExW(WS_EX_APPWINDOW, L"VizuSettings", T(L"Vizu — Configurações", L"Vizu — Settings", L"Vizu — Configuración"), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+    const float s = g_dimWnd ? WndScale(g_dimWnd) : 1.0f; // escala do monitor em que a janela vai abrir
+    float sw = max(kSetMinW, min(4000.0f, (float)ReadDword(L"SettingsW", 980))) * s, sh = max(kSetMinH, min(4000.0f, (float)ReadDword(L"SettingsH", 700))) * s; // último tamanho usado
+    int w = min((int)sw, (int)(mi.rcWork.right - mi.rcWork.left - 40)), h = min((int)sh, (int)(mi.rcWork.bottom - mi.rcWork.top - 40));
+    g_pageT0 = ui::AnimMs();
+    g_setScroll = 0;
+    g_setHot = 0;
+    g_settingsWnd = CreateWindowExW(WS_EX_APPWINDOW, L"VizuSettings", T(L"Vizu — Configurações", L"Vizu — Settings", L"Vizu — Configuración"), WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
                                     mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2,
                                     w, h, g_dimWnd, nullptr, g_inst, nullptr); // o fundo escuro é o dono: a janela fica sempre por cima dele
     ui::EnableGlass(g_settingsWnd, g_theme.dark);
@@ -4793,7 +4902,7 @@ static void OpenSettings() {
     SetForegroundWindow(g_settingsWnd);
 }
 static void OpenSettingsWidgets() { // pela ilha: direto na página dos ajustes dela
-    g_setNav = kPgWidgets; g_setPage = 0; g_setScroll = 0; g_setQuery.clear(); g_searchFocus = false; g_pageT0 = ui::NowMs();
+    if (g_settingsWnd) SettingsGo(kPgWidgets, 0); else { g_setNav = kPgWidgets; g_setPage = 0; }
     OpenSettings();
     InvalidateRect(g_settingsWnd, nullptr, FALSE);
 }
@@ -4877,9 +4986,9 @@ static void RemoveTrayIcon() {
 }
 
 // Reinicia: abre uma nova instância que espera esta terminar.
-static void RestartSelf() {
+static void RestartSelf(const wchar_t* args) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" /waitpid " + std::to_wstring(GetCurrentProcessId());
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" " + args + L" /waitpid " + std::to_wstring(GetCurrentProcessId()); // /waitpid por último: o resto da linha é apagado depois dele
     STARTUPINFOW si = {sizeof(si)}; PROCESS_INFORMATION pi;
     if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
     PostMessage(g_wnd, WM_CLOSE, 0, 0);
@@ -5474,6 +5583,26 @@ static std::string RunSelfTest() {
     return failed.empty() ? out : out + " (FALHOU)";
 }
 
+// "Redefinir ajustes": apaga só os ajustes. Ficam: agenda, arquivos da ilha e pastas (são arquivos), idioma, edição,
+// aceite dos relatórios, programas do menu do Alt, tutorial já visto e recorde do jogo.
+// Ajuste novo no programa: acrescente a chave aqui e em docs/AJUSTES-E-CHAVES.md (o pré-teste confere).
+static void ResetSettings() {
+    static const wchar_t* const keys[] = {
+        L"SpacePreview", L"ColorPicker", L"AltButtons", L"AltDelay", L"JpgQuality", L"WebpQuality", L"ConvertDpi", L"PdfUncompressed", L"VectorTextPaths", L"TempPermanent",
+        L"Theme2", L"NeonColor", L"AnimSpeed", L"UiFont", L"TrayIcon", L"AutoUpdate", L"SettingsW", L"SettingsH",
+        L"RainEnabled", L"RainColor", L"RainOpacity", L"RainCycleMs", L"RainHeadRatio", L"RainCharset", L"RainFps", L"RainCustomChars", L"EyeOn", L"EyeGrid", L"EyeSize",
+        L"WallClock", L"WallClockGlass", L"WallClockColors", L"WallClockColor1", L"WallClockColor2", L"WallClockColor3", L"WallClockOpacity", L"WallClockSize", L"WallClockFont", L"WallClockFontWeight", L"WallClockFontItalic",
+        L"WallCalendar", L"WallCalBox", L"WallCalOpacity", L"WallCalNumbers", L"WallCalScale", L"WallCalX", L"WallCalY",
+        L"ClockOn", L"ClockFont", L"ClockSize", L"ClockScale", L"ClockDocked", L"ClockX", L"ClockY", L"DockX", L"ClockApp", L"ClockChat", L"ClockOcr", L"ClockRec", L"ClockClean", L"ClockTheft", L"ClockPomo", L"ClockAgenda", L"PomoTimes", L"PomoColors",
+        L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
+        L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop",
+        L"DiskWidget", L"DiskWidgetX", L"DiskWidgetY", L"DiskLimit", L"DiskWarn", L"DiskAll", L"PerfWidget", L"PerfWidgetX", L"PerfWidgetY", L"PerfDocked", L"PerfDockX",
+        L"BatWidget", L"BatWidgetX", L"BatWidgetY", L"BatDocked", L"BatDockX", L"MusicWidget", L"MusicWidgetX", L"MusicWidgetY", L"MusicDocked", L"MusicDockX", L"MusicCompact",
+        L"AiWidget", L"AiEdge", L"AiPos", L"AiMonX", L"AiMonY", L"AiSize", L"AiShow", L"AiShowLeft", L"AiWarn", L"AiCrit", L"AiWeekRing", L"AiHideFull", L"AiResetNotify", L"AiResetSound"};
+    for (const wchar_t* k : keys) RegDeleteKeyValueW(HKEY_CURRENT_USER, kCfgKey, k);
+    WriteDword(L"SettingsPreset", kPresetPendingDesign); // como numa instalação nova: LoadPreset aplica o estilo Designer
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     g_inst = inst;
     g_mainThread = GetCurrentThreadId();
@@ -5545,6 +5674,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool wasReset = args.find(L"/reset-settings") != std::wstring::npos;
+    if (wasReset) ResetSettings(); // antes de ler qualquer ajuste
     LoadConfig();
     i18n::Load();
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &g_d2d)) ||
@@ -5604,6 +5735,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     UpdateHotkeys();
     SetTimer(g_wnd, kFocusPoll, 300, nullptr); // checa o foco também por tempo (leve: só lê o estado da janela)
     if (args.find(L"/settings") != std::wstring::npos) OpenSettings();
+    if (wasReset) SetToast(T(L"Ajustes redefinidos", L"Settings reset", L"Ajustes restablecidos"));
     WidgetsStart();
     if (openClean) OpenCleanWindow();
     SetTimer(g_wnd, kUpdateTimer, 60 * 1000, nullptr); // primeira verificação um minuto depois de iniciar
