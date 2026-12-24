@@ -991,7 +991,15 @@ static void RecShutdown();
 static const int kHotOcr = 77;   // ler texto da tela (padrão Ctrl+Alt+T; chave OcrHotkey)
 static const int kHotClean = 78; // abrir a Limpeza (sem padrão; chave CleanHotkey)
 static const int kHotRec = 79;   // gravar a tela (padrão Ctrl+Alt+R; chave RecHotkey)
+static const int kHotAgenda = 80, kHotFocus = 81, kHotPlay = 82, kHotSettings = 83; // sem tecla por padrão (AgendaHotkey, FocusHotkey, PlayHotkey, SettingsHotkey)
+static void OpenAgendaWindow();
+static void FocusShortcut();
+static void PlayShortcut();
 static void OnHotkey(int id) {
+    if (id == kHotAgenda) { OpenAgendaWindow(); return; }
+    if (id == kHotFocus) { FocusShortcut(); return; }
+    if (id == kHotPlay) { PlayShortcut(); return; }
+    if (id == kHotSettings) { OpenSettings(); return; }
     if (id == kHotOcr) { StartOcr(); return; }
     if (id == kHotClean) { OpenCleanWindow(); return; }
     if (id == kHotRec) { RecordShortcut(); return; }
@@ -2892,7 +2900,9 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, // ilha no topo
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63,
-       kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes }; // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
+       kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes, // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
+       kHkAgenda, kHkFocus, kHkPlay, kHkSettings, kHkRest0, kHkRestLast = kHkRest0 + 6, // atalhos novos e o botão de restaurar de cada linha
+       kWSel0, kWSelLast = kWSel0 + 4, kWAdd0, kWAddLast = kWAdd0 + 4 }; // página Widgets: escolher um ligado e adicionar um desligado
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
 
 
@@ -2947,6 +2957,8 @@ static int g_setHot;
 static float g_setScroll, g_setContentH;
 enum { kSecConv, kSecTime, kSecClean, kSecOther, kSecSys, kSecAi, kSecCount }; // kAdv0..kAdv5: no máximo 6 seções // seções com "Avançado"
 static bool g_advOpen[kSecCount]; // tudo começa recolhido
+static int g_wSel = -1;           // página Widgets: qual está no painel de ajustes (ordem de kWOrder; -1 = o primeiro ligado)
+static const int kWOrder[5] = {kWDisk, kWPerf, kWAi, kWBat, kWMusic};
 static_assert(kSecCount <= 6, "cada seção com Avançado precisa de um botão kAdv0..kAdv5");
 static ui::Anim g_setAnim;          // movimento das Configurações (chaves, seletores, Avançado, abrir/fechar)
 static POINT g_setMouse = {-100000, -100000};
@@ -2971,10 +2983,13 @@ static size_t g_histAt;
 static double g_pageT0 = -1e9;       // troca de página: as linhas entram subindo
 static float g_lensFrom, g_lensTo; static double g_lensT0 = -1e9; // lente da seleção (mola)
 static std::vector<int> g_searchHitPage; // página de cada resultado da busca
+static std::vector<int> g_searchHitW;    // widget de cada resultado (-1 = nenhum)
 static void SetToast(const std::wstring& t) { g_savedText = t; g_savedT = ui::NowMs(); }
-static int g_capHot;  // capturando atalho: kHkOcr, kHkClean ou kHkRec (0 = não)
-static bool g_capFail; // o último atalho escolhido já era usado por outro programa
-static int g_capLast; // qual atalho falhou
+static int g_capHot;  // capturando atalho: id da ação em kGlobalKeys (0 = não)
+static bool g_capFail; // o último atalho escolhido não pôde ser usado (ficou o anterior)
+static int g_capLast; // qual ação falhou
+static DWORD g_capTry; // a combinação recusada
+static int g_capClash; // ação do Vizu que já usa essa combinação (índice em kGlobalKeys; -1 = outro programa)
 enum { kTip0 = 0x2000, kTipLast = kTip0 + 255 }; // botões "i" com dica: um por linha, na ordem do desenho
 static std::vector<std::wstring> g_setTips;      // texto de cada dica do último quadro
 static std::wstring g_tipText; static D2D1_RECT_F g_tipAt; static bool g_tipSide; // dica visível (esmaece ao sair)
@@ -2993,14 +3008,51 @@ static DWORD CleanHotkey() { return g_lite ? 0 : ReadDword(L"CleanHotkey", 0); }
 // Ctrl+Alt+R: o Windows não usa (Win+Alt+R é o da Xbox Game Bar). Se outro programa já usar, o registro falha e a tela de atalhos avisa.
 static const DWORD kRecHotkeyDefault = (MOD_CONTROL | MOD_ALT) << 16 | 'R';
 static DWORD RecHotkey() { return g_lite ? 0 : ReadDword(L"RecHotkey", kRecHotkeyDefault); }
-static bool RegisterGlobalHotkeys() {
-    UnregisterHotKey(g_wnd, kHotOcr); UnregisterHotKey(g_wnd, kHotClean); UnregisterHotKey(g_wnd, kHotRec);
-    bool ok = true;
-    DWORD o = OcrHotkey(), c = CleanHotkey(), r = RecHotkey();
-    if (g_clock.ocr && (o & 0xFFFF)) ok = RegisterHotKey(g_wnd, kHotOcr, (o >> 16) | MOD_NOREPEAT, o & 0xFFFF) && ok;
-    if (c & 0xFFFF) ok = RegisterHotKey(g_wnd, kHotClean, (c >> 16) | MOD_NOREPEAT, c & 0xFFFF) && ok;
-    if (r & 0xFFFF) ok = RegisterHotKey(g_wnd, kHotRec, (r >> 16) | MOD_NOREPEAT, r & 0xFFFF) && ok;
-    return ok;
+static DWORD AgendaHotkey() { return g_lite ? 0 : ReadDword(L"AgendaHotkey", 0); }
+static DWORD FocusHotkey() { return g_lite ? 0 : ReadDword(L"FocusHotkey", 0); }
+static DWORD PlayHotkey() { return g_lite ? 0 : ReadDword(L"PlayHotkey", 0); }
+static DWORD SettingsHotkey() { return ReadDword(L"SettingsHotkey", 0); }
+struct GlobalKey { int id, hot; const wchar_t* key; DWORD def; DWORD (*get)(); };
+enum { kGkCount = 7 };
+static const GlobalKey kGlobalKeys[kGkCount] = { // na ordem da página Teclado; atalho novo: acrescente aqui, em ResetSettings e em docs/AJUSTES-E-CHAVES.md
+    {kHkClean, kHotClean, L"CleanHotkey", 0, CleanHotkey}, {kHkOcr, kHotOcr, L"OcrHotkey", kOcrHotkeyDefault, OcrHotkey}, {kHkRec, kHotRec, L"RecHotkey", kRecHotkeyDefault, RecHotkey},
+    {kHkAgenda, kHotAgenda, L"AgendaHotkey", 0, AgendaHotkey}, {kHkFocus, kHotFocus, L"FocusHotkey", 0, FocusHotkey}, {kHkPlay, kHotPlay, L"PlayHotkey", 0, PlayHotkey},
+    {kHkSettings, kHotSettings, L"SettingsHotkey", 0, SettingsHotkey}};
+static_assert(kHkRestLast - kHkRest0 + 1 == kGkCount, "cada atalho precisa do seu botão de restaurar");
+static UINT g_hkBusy; // bit i: outro programa já usa a tecla de kGlobalKeys[i]
+static int GlobalKeyIndex(int id) { for (int i = 0; i < kGkCount; ++i) if (kGlobalKeys[i].id == id) return i; return -1; }
+static bool GlobalKeyInEdition(int i) { return !g_lite || kGlobalKeys[i].id == kHkOcr || kGlobalKeys[i].id == kHkSettings; }
+static void UnregisterGlobalHotkeys() { for (const GlobalKey& k : kGlobalKeys) UnregisterHotKey(g_wnd, k.hot); }
+static void RegisterGlobalHotkeys() {
+    UnregisterGlobalHotkeys();
+    g_hkBusy = 0;
+    for (int i = 0; i < kGkCount; ++i) {
+        const DWORD k = kGlobalKeys[i].get();
+        if (!(k & 0xFFFF) || (kGlobalKeys[i].id == kHkOcr && !g_clock.ocr)) continue;
+        if (!RegisterHotKey(g_wnd, kGlobalKeys[i].hot, (k >> 16) | MOD_NOREPEAT, k & 0xFFFF)) g_hkBusy |= 1u << i;
+    }
+}
+// Troca a tecla de uma ação. Já usada (por outra ação ou por outro programa): fica a anterior e a linha mostra o conflito.
+static bool SetGlobalHotkey(int i, DWORD now) {
+    const GlobalKey& g = kGlobalKeys[i];
+    const DWORD old = g.get();
+    g_capLast = g.id; g_capTry = now; g_capClash = -1; g_capFail = false;
+    for (int j = 0; j < kGkCount && (now & 0xFFFF); ++j) if (j != i && kGlobalKeys[j].get() == now) g_capClash = j;
+    if (g_capClash >= 0) g_capFail = true;
+    else {
+        WriteDword(g.key, now); RegisterGlobalHotkeys();
+        g_capFail = (g_hkBusy >> i & 1) != 0 && now != old;
+        if (g_capFail) WriteDword(g.key, old);
+    }
+    if (g_capFail) RegisterGlobalHotkeys();
+    return !g_capFail;
+}
+static void FocusShortcut() { PomoPauseResume(); ClockSync(); } // começa o foco; já contando, pausa ou continua (igual ao botão do relógio)
+static void PlayShortcut() { // o player que o widget e a ilha mostram; com os dois desligados, a tecla de mídia do Windows
+    const media::Snapshot snap = g_music.Get();
+    if (const media::Player* pl = MusicPick(snap)) {
+        if (pl->can.toggle) g_music.Toggle(pl->app); else if (pl->playing()) g_music.Pause(pl->app); else g_music.Play(pl->app);
+    } else if (HWND bar = FindWindowW(L"Shell_TrayWnd", nullptr)) PostMessageW(bar, WM_APPCOMMAND, (WPARAM)g_wnd, MAKELPARAM(0, APPCOMMAND_MEDIA_PLAY_PAUSE));
 }
 static std::wstring HotkeyName(DWORD k) {
     UINT vk = k & 0xFFFF, mod = k >> 16;
@@ -3021,32 +3073,25 @@ static std::wstring HotkeyName(DWORD k) {
 static void CaptureHotkey(int id) { // entra (ou sai) do modo "aperte o atalho"
     g_capFail = false;
     g_capHot = g_capHot == id ? 0 : id;
-    if (g_capHot) { UnregisterHotKey(g_wnd, kHotOcr); UnregisterHotKey(g_wnd, kHotClean); UnregisterHotKey(g_wnd, kHotRec); } // o atalho atual também pode ser escolhido
+    if (g_capHot) UnregisterGlobalHotkeys(); // o atalho atual também pode ser escolhido
     else RegisterGlobalHotkeys();
 }
-// Tecla durante a captura. Esc cancela; Backspace/Delete sem modificador volta ao padrão (OCR) ou remove (Limpeza).
+// Tecla durante a captura. Esc cancela; Backspace/Delete sem modificador volta ao padrão (OCR e Gravar) ou remove (as outras).
 static bool CaptureKey(UINT vk) {
     if (!g_capHot) return false;
-    const wchar_t* key = g_capHot == kHkOcr ? L"OcrHotkey" : g_capHot == kHkRec ? L"RecHotkey" : L"CleanHotkey";
-    DWORD def = g_capHot == kHkOcr ? kOcrHotkeyDefault : g_capHot == kHkRec ? kRecHotkeyDefault : 0;
+    const int at = GlobalKeyIndex(g_capHot);
     if (vk == VK_CONTROL || vk == VK_MENU || vk == VK_SHIFT || vk == VK_LWIN || vk == VK_RWIN || vk == VK_LCONTROL || vk == VK_RCONTROL ||
         vk == VK_LMENU || vk == VK_RMENU || vk == VK_LSHIFT || vk == VK_RSHIFT) return true; // espera a tecla principal
     UINT mod = (GetKeyState(VK_CONTROL) < 0 ? MOD_CONTROL : 0) | (GetKeyState(VK_MENU) < 0 ? MOD_ALT : 0) | (GetKeyState(VK_SHIFT) < 0 ? MOD_SHIFT : 0) |
                (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0 ? MOD_WIN : 0);
     if (vk == VK_ESCAPE && !mod) { CaptureHotkey(g_capHot); return true; }
     if ((vk == VK_BACK || vk == VK_DELETE) && !mod) {
-        WriteDword(key, def);
-        g_capHot = 0; g_capFail = false; RegisterGlobalHotkeys(); return true;
+        g_capHot = 0; SetGlobalHotkey(at, kGlobalKeys[at].def); return true;
     }
     bool fkey = vk >= VK_F1 && vk <= VK_F24;
     if (!(mod & (MOD_CONTROL | MOD_ALT | MOD_WIN)) && !fkey) return true; // letra sozinha atrapalharia a digitação: exige Ctrl, Alt ou Win
-    DWORD old = ReadDword(key, def), now = mod << 16 | vk;
-    bool clash = (g_capHot != kHkOcr && now == OcrHotkey()) || (g_capHot != kHkClean && now == CleanHotkey()) || (g_capHot != kHkRec && now == RecHotkey());
-    g_capLast = g_capHot;
-    WriteDword(key, now);
     g_capHot = 0;
-    g_capFail = clash || !RegisterGlobalHotkeys();
-    if (g_capFail) { WriteDword(key, old); RegisterGlobalHotkeys(); } // em uso: mantém o anterior
+    SetGlobalHotkey(at, mod << 16 | vk);
     return true;
 }
 
@@ -3058,7 +3103,8 @@ static void SetAutostart(bool on);
 static void UpdateTrayIcon();
 // Grava os valores do preset nas mesmas chaves que as opções já usam.
 static void ApplyPreset(int pr) {
-    if (pr == kPresetMinimal || pr == kPresetDesign) {
+    if (pr == kPresetMinimal || pr == kPresetDesign) { // os atalhos do teclado são da pessoa: nenhum preset mexe neles
+        g_wSel = -1;
         bool d = pr == kPresetDesign;
         g_cfg.space = true; g_cfg.picker = d; g_cfg.alt = d && !g_lite;
         g_cfg.altDelay = 500; g_cfg.dpi300 = false; g_cfg.pdfRaw = false; g_cfg.vectorTextPaths = false; g_cfg.quality = 75; g_cfg.webpQuality = 75; // conversão no padrão
@@ -3098,9 +3144,9 @@ static bool PresetOption(int id) {
     switch (id) {
     case kTogSpace: case kTogPicker: case kTogAlt: case kDelayMinus: case kDelayPlus: case kDpi72: case kDpi300: case kPdfSmall: case kPdfRaw:
     case kVecText: case kVecCurves: case kQualMinus: case kQualPlus: case kWebpMinus: case kWebpPlus: case kClockOn: case kTheftOn: case kFocoOn:
-    case kAgendaOn: case kTogClockClean: case kTogTempDel: case kTogCleanBin: case kTogDiskW: case kTogPerfW: case kTogAiW: case kTogBatW: case kTogIsle: case kOcrOn: case kTogOcrBtn: case kTogChat: case kTogRecBtn:
+    case kAgendaOn: case kTogClockClean: case kTogTempDel: case kTogCleanBin: case kTogDiskW: case kTogPerfW: case kTogAiW: case kTogBatW: case kTogMusicW: case kTogIsle: case kOcrOn: case kTogOcrBtn: case kTogChat: case kTogRecBtn:
     case kTogAuto: case kTogTray: case kTogUpdate: return true;
-    default: return false;
+    default: return id >= kWAdd0 && id <= kWAddLast;
     }
 }
 static std::wstring ShortVersion() { // "9.12.0" -> "9.12"
@@ -3272,17 +3318,28 @@ static void SettingsAsk(int what) { // confirmação em vidro; pelo teclado o fo
 static void RestartSelf(const wchar_t* args = L"");
 static void SettingsActionImpl(int id) {
     if (g_searchFocus && id != kSearchBox) g_searchFocus = false; // clicar fora tira o foco da busca
-    if (g_capHot && id != kHkOcr && id != kHkClean && id != kHkRec) CaptureHotkey(g_capHot); // clicar em outro lugar cancela a captura
+    if (g_capHot && GlobalKeyIndex(id) < 0) CaptureHotkey(g_capHot); // clicar em outro lugar cancela a captura
     PresetTouched(id);
     SliderDef sd;
+    if (id >= kHkRest0 && id <= kHkRestLast) { // restaurar um atalho; se a tecla padrão estiver em uso, a linha avisa
+        if (SetGlobalHotkey(id - kHkRest0, kGlobalKeys[id - kHkRest0].def)) SetToast(T(L"Atalho restaurado", L"Shortcut restored", L"Atajo restaurado"));
+        return;
+    }
+    if (id >= kWSel0 && id <= kWSelLast) { g_wSel = id - kWSel0; return; }
+    if (id >= kWAdd0 && id <= kWAddLast) { // adicionar: liga e já mostra os ajustes dele
+        static const int tog[5] = {kTogDiskW, kTogPerfW, kTogAiW, kTogBatW, kTogMusicW};
+        g_wSel = id - kWAdd0;
+        if (!WidgetOn(kWOrder[g_wSel])) SettingsActionImpl(tog[g_wSel]);
+        return;
+    }
     if (SliderFor(id, sd)) { SliderPut(sd.id, SliderSnap(sd, (float)(SliderGet(sd.id) + (id == sd.id ? -sd.step : sd.step)))); return; }
     switch (id) {
     case kPreset0: case kPreset1: case kPreset2: ApplyPreset(id - kPreset0); return;
     // v20: navegação, busca, Teclado e confirmação de desinstalar
     case kNavToggle: g_navMini = !g_navMini; g_searchFocus = false; return;
     case kSearchBox: g_navMini = false; g_searchFocus = true; g_setFocus = 0; return;
-    case kKeysReset: // os três atalhos globais voltam ao padrão do Vizu
-        WriteDword(L"OcrHotkey", kOcrHotkeyDefault); WriteDword(L"CleanHotkey", 0); WriteDword(L"RecHotkey", kRecHotkeyDefault);
+    case kKeysReset: // os atalhos globais voltam ao padrão do Vizu
+        for (const GlobalKey& k : kGlobalKeys) WriteDword(k.key, k.def);
         g_capFail = false; RegisterGlobalHotkeys(); SetToast(T(L"Atalhos restaurados", L"Shortcuts restored", L"Atajos restaurados")); return;
     case kUninstNo: SettingsAsk(kAskNone); return;
     case kNavBack: SettingsStep(-1); return;
@@ -3298,7 +3355,7 @@ static void SettingsActionImpl(int id) {
     case kTogChat: g_clock.chat = !g_clock.chat; WriteDword(L"ClockChat", g_clock.chat); ClockSync(); return;
     case kChatEdit: EditChatButton(g_settingsWnd); return;
     case kTogOcrBtn: g_clock.ocrBtn = !g_clock.ocrBtn; WriteDword(L"ClockOcr", g_clock.ocrBtn); ClockSync(); return;
-    case kHkOcr: case kHkClean: case kHkRec: CaptureHotkey(id); return;
+    case kHkOcr: case kHkClean: case kHkRec: case kHkAgenda: case kHkFocus: case kHkPlay: case kHkSettings: CaptureHotkey(id); return;
     case kTogRecBtn: g_clock.recBtn = !g_clock.recBtn; WriteDword(L"ClockRec", g_clock.recBtn); ClockSync(); return;
     case kRecOpen: OpenRecordBar(); return;
     case kAdv0: case kAdv1: case kAdv2: case kAdv3: case kAdv4: case kAdv5: g_advOpen[id - kAdv0] = !g_advOpen[id - kAdv0]; return;
@@ -3500,9 +3557,10 @@ static void SettingsActionImpl(int id) {
 static bool SilentAction(int id) {
     if ((id >= kNav0 && id <= kNav7) || (id >= kSearch0 && id <= kSearchLast) || (id >= kAdv0 && id <= kAdv5)) return true;
     if (id >= kTip0 && id <= kTipLast) return true; // dica: não faz nada
+    if ((id >= kHkRest0 && id <= kHkRestLast) || (id >= kWSel0 && id <= kWSelLast) || GlobalKeyIndex(id) >= 0) return true; // restaurar tem o próprio aviso
     switch (id) {
     case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kBtnReset: case kResetYes: case kNavBack: case kNavFwd: case kBtnMax: case kLinkAbout: case kLinkThanks: case kLinkTerms:
-    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kHkOcr: case kHkClean: case kHkRec: case kBtnFolder: case kBtnFolders:
+    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kBtnFolder: case kBtnFolders:
     case kBtnQuit: case kInspect: case kChatEdit: case kOcrLang: case kAiPreview: case kTheftHist: case kBtnUpdate: case kBtnLiteUpgrade: case kSte:
     case kPrimao: case kAiInstall: case kUiFont: case kClockFont: case kWcFont: case kWcCol0: case kWcCol1: case kWcCol2: case kCalBox: case kCalNum:
     case kNeonRgb: case kRainColorCustom: case kRainCustomChars: case kRingReset: case kAiRecenter: case kNeon0: case kNeon1: case kNeon2:
@@ -3513,7 +3571,9 @@ static bool SilentAction(int id) {
 static void SettingsAction(int id) {
     if (id >= kSearch0 && id <= kSearchLast) { // resultado da busca: abre a página do ajuste
         size_t i = (size_t)(id - kSearch0);
-        if (i < g_searchHitPage.size()) id = kNav0 + g_searchHitPage[i]; else return;
+        if (i >= g_searchHitPage.size()) return;
+        if (g_searchHitW[i] >= 0) g_wSel = g_searchHitW[i]; // ajuste de um widget: abre com o painel dele, mesmo desligado
+        id = kNav0 + g_searchHitPage[i];
     }
     if (id >= kNav0 && id <= kNav7) { // troca de página
         SettingsGo(id - kNav0, 0);
@@ -3538,7 +3598,7 @@ static const wchar_t* PageName(int pg) {
     default: return T(L"Teclado", L"Keyboard", L"Teclado");
     }
 }
-struct SIdx { int page; const wchar_t* title; const wchar_t* parent; };
+struct SIdx { int page; const wchar_t* title; const wchar_t* parent; int w = -1; }; // w: widget do ajuste (ordem de kWOrder)
 static std::vector<SIdx> SearchIndex() {
     const wchar_t* atalho = T(L"Atalho", L"Shortcut", L"Atajo");
     const wchar_t* limpeza = T(L"Ferramenta de Limpeza do PC", L"PC Cleanup tool", L"Herramienta de Limpieza del PC");
@@ -3578,16 +3638,18 @@ static std::vector<SIdx> SearchIndex() {
         {kPgWidgets, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
-        {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr},
-        {kPgWidgets, T(L"Desempenho", L"Performance", L"Rendimiento"), nullptr},
-        {kPgWidgets, T(L"Uso de IA", L"AI usage", L"Uso de IA"), nullptr},
-        {kPgWidgets, T(L"Avisar com pouco espaço", L"Warn when space is low", L"Avisar con poco espacio"), T(L"Espaço em disco", L"Disk space", L"Espacio en disco")},
-        {kPgWidgets, T(L"Limite de atenção", L"Warning threshold", L"Límite de atención"), T(L"Uso de IA", L"AI usage", L"Uso de IA")},
-        {kPgWidgets, T(L"Limite crítico", L"Critical threshold", L"Límite crítico"), T(L"Uso de IA", L"AI usage", L"Uso de IA")},
-        {kPgWidgets, T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios"), nullptr},
-        {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios")},
-        {kPgWidgets, T(L"Música", L"Music", L"Música"), nullptr},
-        {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Música", L"Music", L"Música")},
+        {kPgWidgets, T(L"Seus widgets", L"Your widgets", L"Tus widgets"), nullptr},
+        {kPgWidgets, T(L"Adicionar widgets", L"Add widgets", L"Añadir widgets"), nullptr},
+        {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr, 0},
+        {kPgWidgets, T(L"Desempenho", L"Performance", L"Rendimiento"), nullptr, 1},
+        {kPgWidgets, T(L"Uso de IA", L"AI usage", L"Uso de IA"), nullptr, 2},
+        {kPgWidgets, T(L"Avisar com pouco espaço", L"Warn when space is low", L"Avisar con poco espacio"), T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), 0},
+        {kPgWidgets, T(L"Limite de atenção", L"Warning threshold", L"Límite de atención"), T(L"Uso de IA", L"AI usage", L"Uso de IA"), 2},
+        {kPgWidgets, T(L"Limite crítico", L"Critical threshold", L"Límite crítico"), T(L"Uso de IA", L"AI usage", L"Uso de IA"), 2},
+        {kPgWidgets, T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios"), nullptr, 3},
+        {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios"), 3},
+        {kPgWidgets, T(L"Música", L"Music", L"Música"), nullptr, 4},
+        {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Música", L"Music", L"Música"), 4},
         {kPgFerr, limpeza, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), limpeza}, {kPgFerr, atalho, limpeza},
         {kPgFerr, ocr, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), ocr}, {kPgFerr, atalho, ocr},
         {kPgFerr, gravar, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), gravar}, {kPgFerr, atalho, gravar},
@@ -3598,8 +3660,10 @@ static std::vector<SIdx> SearchIndex() {
         {kPgWall, L"WallClock", nullptr},
         {kPgWall, T(L"Modo vidro", L"Glass mode", L"Modo vidrio"), L"WallClock"},
         {kPgWall, T(L"Calendário no fundo", L"Calendar on the background", L"Calendario en el fondo"), nullptr},
-        {kPgWidgets, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Música", L"Music", L"Música")},
+        {kPgWidgets, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Música", L"Music", L"Música"), 4},
         {kPgTeclado, T(L"Seus atalhos", L"Your shortcuts", L"Tus atajos"), nullptr},
+        {kPgTeclado, T(L"Abrir a Agenda", L"Open the Agenda", L"Abrir la Agenda"), atalho}, {kPgTeclado, T(L"Iniciar o Foco (Pomodoro)", L"Start Focus (Pomodoro)", L"Iniciar el Foco (Pomodoro)"), atalho},
+        {kPgTeclado, T(L"Tocar ou pausar a música", L"Play or pause music", L"Reproducir o pausar la música"), atalho}, {kPgTeclado, T(L"Abrir as Configurações", L"Open Settings", L"Abrir la Configuración"), atalho},
         {kPgTeclado, T(L"Restaurar atalhos", L"Restore shortcuts", L"Restaurar atajos"), nullptr},
     };
 }
@@ -3962,29 +4026,34 @@ static void PaintSettings(HWND h) {
         float k = g_setAnim.Get(kAdv0 + sec, g_advOpen[sec] ? 1.0f : 0.0f, 260, true, true);
         if (k > 0.001f) for (auto& e : extra) { e.k = k; rows.push_back(std::move(e)); }
     };
+    // Teclas de um atalho, com clique para gravar outro. Sem tecla: "Definir". Devolve a borda esquerda.
+    auto hotkeyBox = [&](int id, DWORD key, float right, float cy) {
+        float ctl;
+        if (g_capHot == id) ctl = button(right, cy, id, T(L"Aperte o atalho…", L"Press the shortcut…", L"Pulsa el atajo…"), 1, 240 * s);
+        else if (!(key & 0xFFFF)) ctl = button(right, cy, id, T(L"Definir", L"Set", L"Definir"), 0, 160 * s);
+        else {
+            std::vector<std::wstring> ks;
+            UINT mod = key >> 16;
+            if (mod & MOD_CONTROL) ks.push_back(L"Ctrl");
+            if (mod & MOD_ALT) ks.push_back(L"Alt");
+            if (mod & MOD_SHIFT) ks.push_back(L"Shift");
+            if (mod & MOD_WIN) ks.push_back(L"Win");
+            ks.push_back(HotkeyName(key & 0xFFFF));
+            float w = -4 * s; for (auto& t : ks) w += max(26 * s, p.Measure(t, 12, DWRITE_FONT_WEIGHT_MEDIUM) + 16 * s) + 4 * s;
+            D2D1_RECT_F q = D2D1::RectF(right - w, cy - 13 * s, right, cy + 13 * s);
+            bool hh = hitR(id, D2D1::RectF(q.left - 6 * s, cy - 20 * s, q.right + 6 * s, cy + 20 * s), q, 7 * s);
+            if (hh) p.Fill(D2D1::RectF(q.left - 5 * s, q.top - 5 * s, q.right + 5 * s, q.bottom + 5 * s), 11 * s, card2);
+            ctl = keycaps(right, cy, ks);
+        }
+        return ctl;
+    };
     // Atalho global: as próprias teclas são o botão. Sem atalho: "Definir". Gravando: "Aperte o atalho…".
     auto hotkeyRow = [&](int id, DWORD key, const wchar_t* title) {
         return SRow{RH, 0, [&, id, key, title](D2D1_RECT_F r) {
-            rlabel(r, title, id == kHkClean ? T(L"Clique e aperte a combinação: Ctrl, Alt ou Win + tecla. Esc cancela e Backspace remove.", L"Click and press the combination: Ctrl, Alt or Win + key. Esc cancels and Backspace removes it.", L"Haz clic y pulsa la combinación: Ctrl, Alt o Win + tecla. Esc cancela y Retroceso la quita.")
+            rlabel(r, title, id != kHkOcr && id != kHkRec ? T(L"Clique e aperte a combinação: Ctrl, Alt ou Win + tecla. Esc cancela e Backspace remove.", L"Click and press the combination: Ctrl, Alt or Win + key. Esc cancels and Backspace removes it.", L"Haz clic y pulsa la combinación: Ctrl, Alt o Win + tecla. Esc cancela y Retroceso la quita.")
                                             : T(L"Clique e aperte a combinação: Ctrl, Alt ou Win + tecla. Esc cancela e Backspace volta ao padrão.", L"Click and press the combination: Ctrl, Alt or Win + key. Esc cancels and Backspace restores the default.", L"Haz clic y pulsa la combinación: Ctrl, Alt o Win + tecla. Esc cancela y Retroceso restaura el estándar."));
-            float right = r.right - 16 * s, cy = (r.top + r.bottom) / 2;
-            if (g_capHot == id) ctlL = button(right, cy, id, T(L"Aperte o atalho…", L"Press the shortcut…", L"Pulsa el atajo…"), 1, 240 * s);
-            else if (!(key & 0xFFFF)) ctlL = button(right, cy, id, T(L"Definir", L"Set", L"Definir"), 0, 160 * s);
-            else {
-                std::vector<std::wstring> ks;
-                UINT mod = key >> 16;
-                if (mod & MOD_CONTROL) ks.push_back(L"Ctrl");
-                if (mod & MOD_ALT) ks.push_back(L"Alt");
-                if (mod & MOD_SHIFT) ks.push_back(L"Shift");
-                if (mod & MOD_WIN) ks.push_back(L"Win");
-                ks.push_back(HotkeyName(key & 0xFFFF));
-                float w = -4 * s; for (auto& t : ks) w += max(26 * s, p.Measure(t, 12, DWRITE_FONT_WEIGHT_MEDIUM) + 16 * s) + 4 * s;
-                D2D1_RECT_F q = D2D1::RectF(right - w, cy - 13 * s, right, cy + 13 * s);
-                bool hh = hitR(id, D2D1::RectF(q.left - 6 * s, r.top + 4 * s, q.right + 6 * s, r.bottom - 4 * s), q, 7 * s);
-                if (hh) p.Fill(D2D1::RectF(q.left - 5 * s, q.top - 5 * s, q.right + 5 * s, q.bottom + 5 * s), 11 * s, card2);
-                ctlL = keycaps(right, cy, ks);
-            }
-            if (g_capFail && g_capLast == id && g_capHot != id) {
+            ctlL = hotkeyBox(id, key, r.right - 16 * s, (r.top + r.bottom) / 2);
+            if (((g_capFail && g_capLast == id) || (g_hkBusy >> GlobalKeyIndex(id) & 1)) && g_capHot != id) {
                 const wchar_t* e = T(L"Já está em uso", L"Already in use", L"Ya está en uso");
                 float w = p.Measure(e, 12.5f) + 2 * s;
                 p.Text(e, D2D1::RectF(ctlL - 10 * s - w, r.top, ctlL - 10 * s, r.bottom), 12.5f, danger); ctlL -= 10 * s + w;
@@ -4039,13 +4108,13 @@ static void PaintSettings(HWND h) {
         }
     } else if (!g_setQuery.empty()) { // ---------- busca: procura em todas as páginas ----------
         std::wstring q = g_setQuery; CharLowerBuffW(&q[0], (DWORD)q.size());
-        g_searchHitPage.clear();
+        g_searchHitPage.clear(); g_searchHitW.clear();
         static std::vector<std::wstring> crumbs, titles; crumbs.clear(); titles.clear();
         for (const SIdx& e : SearchIndex()) {
             std::wstring hay = std::wstring(e.title) + L" " + (e.parent ? e.parent : L"") + L" " + PageName(e.page);
             CharLowerBuffW(&hay[0], (DWORD)hay.size());
             if (hay.find(q) == std::wstring::npos || g_searchHitPage.size() > 63) continue;
-            g_searchHitPage.push_back(e.page);
+            g_searchHitPage.push_back(e.page); g_searchHitW.push_back(e.w);
             crumbs.push_back(std::wstring(PageName(e.page)) + (e.parent ? std::wstring(L" \x203A ") + e.parent : L""));
             titles.push_back(e.title);
         }
@@ -4173,8 +4242,141 @@ static void PaintSettings(HWND h) {
     drawSection(T(L"Limpeza do PC", L"PC cleanup", L"Limpieza del PC"), rows);
     } // Ferramentas (1)
 
-    if (pg == kPgWidgets) { // WIDGETS: cada cartão liga um; os ajustes ficam embaixo e só respondem com o widget ligado
+    if (pg == kPgWidgets) { // WIDGETS: miniaturas dos ligados, ajustes do escolhido e os desligados para adicionar
     const bool wDisk = WidgetOn(kWDisk), wAi = WidgetOn(kWAi), wBat = WidgetOn(kWBat), wMusic = WidgetOn(kWMusic);
+    if (g_wSel < 0) for (int i = 4; i >= 0; --i) if (WidgetOn(kWOrder[i])) g_wSel = i; // ainda sem escolha: o primeiro ligado
+    struct WCard { int id, w; const wchar_t* name; const wchar_t* tip; };
+    const WCard wc[5] = {
+        {kTogDiskW, kWDisk, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), T(L"Espaço livre sempre visível na área de trabalho", L"Free space always visible on the desktop", L"Espacio libre siempre visible en el escritorio")},
+        {kTogPerfW, kWPerf, T(L"Desempenho", L"Performance", L"Rendimiento"), T(L"Mostra se o PC está lento e o que está pesando", L"Shows whether your PC is slow and what's heavy", L"Muestra si el PC está lento y qué pesa")},
+        {kTogAiW, kWAi, T(L"Uso de IA", L"AI usage", L"Uso de IA"), T(L"Limites do Claude e do ChatGPT, preso na borda da tela", L"Claude and ChatGPT limits, docked to the screen edge", L"Límites de Claude y ChatGPT, en el borde de la pantalla")},
+        {kTogBatW, kWBat, T(L"Bateria", L"Battery", L"Batería"), T(L"Bateria dos fones, mouses e teclados sem fio", L"Battery of wireless headphones, mice and keyboards", L"Batería de auriculares, ratones y teclados inalámbricos")},
+        {kTogMusicW, kWMusic, T(L"Música", L"Music", L"Música"), T(L"Mostra e controla o que está tocando no Spotify, YouTube e outros", L"Shows and controls what's playing on Spotify, YouTube and others", L"Muestra y controla lo que suena en Spotify, YouTube y otros")}};
+    // Miniatura de um widget, desenhada com as cores do tema atual dentro de f.
+    auto widgetThumb = [&](int i, D2D1_RECT_F f, bool on) {
+        p.Fill(f, 10 * s, field); if (claro) p.Stroke(f, 10 * s, line, 1 * s);
+        // miniatura: formas simples numa cor só; o detalhe acende com o destaque quando ligado
+        auto ink = [&](float a) { D2D1_COLOR_F c = th.text; c.a *= a; return c; };
+        const D2D1_COLOR_F lit = on ? acc : ink(0.6f);
+        float ox = (f.left + f.right) / 2 - (i < 2 ? 100 : 66) * s, oy = f.top;
+        if (i == 2) ox = f.left; // o trilho de IA fica junto da borda (à esquerda: o "i" ocupa o canto direito)
+        auto box = [&](float x, float yy, float w, float h, float rad, D2D1_COLOR_F c) { p.Fill(D2D1::RectF(ox + x * s, oy + yy * s, ox + (x + w) * s, oy + (yy + h) * s), rad * s, c); };
+        auto path = [&](const char* d, float x, float yy, D2D1_COLOR_F c, float st) { p.Feather(d, D2D1::RectF(ox + x * s, oy + yy * s, ox + (x + 24) * s, oy + (yy + 24) * s), 24 * s, c, st); };
+        if (i == 0) { box(44, 20, 112, 44, 10, ink(0.10f)); box(56, 31, 40, 5, 2.5f, ink(0.75f)); box(56, 49, 88, 5, 2.5f, ink(0.30f)); box(56, 49, 58, 5, 2.5f, lit); }
+        else if (i == 1) { box(44, 14, 112, 56, 10, ink(0.10f)); path("M56 50h16l7-22 11 30 8-18 6 10h40", 0, 0, lit, 2.5f); }
+        else if (i == 2) {
+            box(6, 8, 30, 68, 12, ink(0.10f));
+            for (int k = 0; k < 2; ++k) {
+                path("M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0", 9, 17 + k * 25.0f, ink(0.18f), 3);
+                path(k ? "M12 4A8 8 0 0 1 19.88 13.39" : "M12 4A8 8 0 1 1 6.65 17.95", 9, 17 + k * 25.0f, lit, 3);
+            }
+        } else if (i == 3) {
+            box(26, 16, 80, 52, 10, ink(0.10f));
+            for (int k = 0; k < 2; ++k) {
+                float yy = 27 + k * 19.0f;
+                p.Stroke(D2D1::RectF(ox + 36 * s, oy + (yy - 1) * s, ox + 60 * s, oy + (yy + 12) * s), 4 * s, ink(0.30f), 2 * s);
+                box(40, yy + 3, k ? 7.0f : 13.0f, 5, 1.5f, lit); box(67, yy + 3, k ? 20.0f : 28.0f, 5, 2.5f, ink(0.30f));
+            }
+        } else { box(16, 22, 100, 40, 10, ink(0.10f)); box(23, 29, 26, 26, 6, ink(0.30f)); box(57, 32, 34, 4.5f, 2.2f, ink(0.75f)); box(57, 47, 50, 4, 2, ink(0.30f)); box(57, 47, 22, 4, 2, lit); }
+    };
+    // Grade de cartões (3 por linha; 2 na janela estreita). add: os desligados, com o botão de adicionar.
+    auto widgetGrid = [&](const std::vector<int>& list, bool add) {
+        const int cols = narrow ? 2 : 3, lines = ((int)list.size() + cols - 1) / cols;
+        rows = {{(lines * 148 - 12) * s, 0, [&, cols, add](D2D1_RECT_F r) {
+            const float gap = 12 * s, cw = (r.right - r.left - (cols - 1) * gap) / cols;
+            if (!add) { grp = kWSel0; grpSel = kWSel0 + g_wSel; }
+            for (size_t n = 0; n < list.size(); ++n) {
+                const int i = list[n], id = (add ? kWAdd0 : kWSel0) + i;
+                const float cx = r.left + (float)(n % cols) * (cw + gap), cy = r.top + (float)(n / cols) * 148 * s;
+                const D2D1_RECT_F q = D2D1::RectF(cx, cy, cx + cw, cy + 136 * s);
+                const bool sel = !add && i == g_wSel, hh = hitR(id, q, q, 16 * s);
+                card(q, 16 * s, 0x1100 + i);
+                if (hh) p.Fill(q, 16 * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.035f));
+                if (sel) { if (th.neon) p.Neon(q, 16 * s, 0.6f); p.Stroke(q, 16 * s, acc, 2 * s); }
+                widgetThumb(i, D2D1::RectF(q.left + 6 * s, q.top + 6 * s, q.right - 6 * s, q.top + 90 * s), !add);
+                const float my = q.bottom - 23 * s;
+                p.Text(wc[i].name, D2D1::RectF(q.left + 14 * s, my - 13 * s, q.right - (add ? 44 : 14) * s, my + 13 * s), 13, th.text, sel ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
+                if (add) {
+                    const D2D1_RECT_F b = D2D1::RectF(q.right - 38 * s, my - 13 * s, q.right - 12 * s, my + 13 * s);
+                    p.Fill(b, 13 * s, hh ? acc : card2);
+                    p.Feather("M12 5v14M5 12h14", b, 14 * s, hh ? th.onAccent : th.text, 2);
+                }
+            }
+            grp = 0;
+        }}};
+    };
+    std::vector<int> wOn, wOff;
+    for (int i = 0; i < 5; ++i) (WidgetOn(wc[i].w) ? wOn : wOff).push_back(i);
+    if (wOn.empty()) rows = {{72 * s, 0, [&](D2D1_RECT_F r) {
+        const float cy = (r.top + r.bottom) / 2;
+        p.Text(T(L"Nenhum widget ligado", L"No widgets on", L"Ningún widget activado"), D2D1::RectF(r.left, cy - 20 * s, r.right, cy), 14, th.text, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+        p.Text(T(L"Escolha um em Adicionar widgets.", L"Pick one under Add widgets.", L"Elige uno en Añadir widgets."), D2D1::RectF(r.left, cy + 1 * s, r.right, cy + 19 * s), 12.5f, th.text2, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }}};
+    else widgetGrid(wOn, false);
+    drawSection(T(L"Seus widgets", L"Your widgets", L"Tus widgets"), rows, !wOn.empty());
+
+    // ajustes do escolhido; desligado, o painel fica para religar e as linhas não respondem
+    auto wShow = [&](int i) { return SRow{RH, 0, [&, i](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar o widget", L"Show the widget", L"Mostrar el widget"), wc[i].tip); rtoggle(wc[i].id, r, WidgetOn(wc[i].w)); }}; };
+
+    if (g_wSel == 0) {
+    rows = {
+        wShow(0),
+        dep(wDisk, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar com pouco espaço", L"Warn when space is low", L"Avisar con poco espacio"), T(L"Contorno de destaque quando o disco passa do limite", L"Highlighted outline when the disk crosses the limit", L"Contorno destacado cuando el disco pasa el límite")); rtoggle(kTogDiskWarn, r, ReadDword(L"DiskWarn", 1) != 0); }}),
+        dep(wDisk && ReadDword(L"DiskWarn", 1) != 0, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite", L"Limit", L"Límite"), T(L"Espaço livre mínimo no disco", L"Minimum free space on the disk", L"Espacio libre mínimo en el disco")); rstep(r, kDiskLimMinus, kDiskLimPlus, std::to_wstring(ReadDword(L"DiskLimit", 10)) + L"%"); }}),
+        dep(wDisk, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Discos", L"Disks", L"Discos"), T(L"Quais aparecem no widget", L"Which ones the widget shows", L"Cuáles aparecen en el widget")); rseg(r, 250 * s, {T(L"Só o do Windows", L"Windows only", L"Solo el de Windows"), T(L"Todos", L"All", L"Todos")}, ReadDword(L"DiskAll", 0) ? 1 : 0, kDiskAll0); }}),
+    };
+    drawSection(wc[0].name, rows);
+    } else if (g_wSel == 1) {
+    rows = {wShow(1)};
+    drawSection(wc[1].name, rows);
+    } else if (g_wSel == 2) {
+    rows = {
+        wShow(2),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Borda", L"Edge", L"Borde"), T(L"Ou arraste o widget até outra borda", L"Or drag the widget to another edge", L"O arrastra el widget a otro borde"));
+            int e = (int)min(3ul, (unsigned long)ReadDword(L"AiEdge", 0)); int sel = e == 1 ? 0 : e == 0 ? 1 : e; // ordem na tela: esquerda, direita, topo, base
+            rseg(r, 300 * s, {T(L"Esquerda", L"Left", L"Izquierda"), T(L"Direita", L"Right", L"Derecha"), T(L"Topo", L"Top", L"Arriba"), T(L"Base", L"Bottom", L"Abajo")}, sel, kAiEdge0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Exibição", L"Display", L"Visualización"), T(L"Recolhido, o trilho vira uma faixa fina na borda", L"Collapsed, the rail becomes a thin strip on the edge", L"Recogido, el riel queda como una franja fina en el borde"));
+            rseg(r, 330 * s, {T(L"Sempre exibir", L"Always show", L"Mostrar siempre"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor"), T(L"Ocultar", L"Hide", L"Ocultar")}, NotchShowMode(), kAiShow0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite de atenção", L"Warning threshold", L"Límite de atención"), T(L"A partir daqui o anel fica amarelo", L"From here the ring turns yellow", L"Desde aquí el anillo se pone amarillo")); rstep(r, kAiWarnMinus, kAiWarnPlus, std::to_wstring(NotchWarn()) + L"%"); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite crítico", L"Critical threshold", L"Límite crítico"), T(L"A partir daqui o anel fica vermelho", L"From here the ring turns red", L"Desde aquí el anillo se pone rojo")); rstep(r, kAiCritMinus, kAiCritPlus, std::to_wstring(NotchCrit()) + L"%"); }}),
+    };
+    advanced(rows, kSecAi, {
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Do trilho; o cartão continua no tamanho normal", L"Of the rail; the card keeps its normal size", L"Del riel; la tarjeta mantiene su tamaño normal"));
+            rseg(r, 270 * s, {T(L"Pequeno", L"Small", L"Pequeño"), T(L"Médio", L"Medium", L"Mediano"), T(L"Grande", L"Large", L"Grande")}, (int)min(2ul, (unsigned long)ReadDword(L"AiSize", 1)), kAiSize0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anel semanal", L"Weekly ring", L"Anillo semanal"), T(L"Um segundo anel, mais fino, com a cota da semana", L"A second, thinner ring with the weekly quota", L"Un segundo anillo, más fino, con la cuota semanal"));
+            rseg(r, 270 * s, {T(L"Desativado", L"Off", L"Desactivado"), T(L"Dentro", L"Inside", L"Dentro"), T(L"Fora", L"Outside", L"Fuera")}, NotchWeekMode(), kAiWeek0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar o restante em vez do usado", L"Show what's left instead of used", L"Mostrar lo restante en lugar de lo usado"), T(L"O anel continua enchendo pelo uso", L"The ring still fills by usage", L"El anillo sigue llenándose por el uso")); rtoggle(kAiShowLeft, r, ReadDword(L"AiShowLeft", 0) != 0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cores dos limites", L"Threshold colors", L"Colores de los límites"), T(L"75% e 90%", L"75% and 90%", L"75% y 90%")); rpill(r, kAiLimReset, T(L"Restaurar padrões", L"Restore defaults", L"Restaurar valores"), 170 * s); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Recolher em apps de tela cheia", L"Hide in full-screen apps", L"Ocultar en apps a pantalla completa"), T(L"Vídeos, jogos e apresentações", L"Videos, games and presentations", L"Videos, juegos y presentaciones")); rtoggle(kAiHideFull, r, ReadDword(L"AiHideFull", 1) != 0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar quando um limite renovar", L"Notify when a limit renews", L"Avisar cuando un límite se renueve"), T(L"Um cartão perto do trilho, por 8 segundos", L"A card near the rail, for 8 seconds", L"Una tarjeta cerca del riel, por 8 segundos")); rtoggle(kAiNotify, r, ReadDword(L"AiResetNotify", 1) != 0); }}),
+        dep(wAi && ReadDword(L"AiResetNotify", 1) != 0, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Som do aviso", L"Notification sound", L"Sonido del aviso"), nullptr); rtoggle(kAiSound, r, ReadDword(L"AiResetSound", 1) != 0); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Posição", L"Position", L"Posición"), T(L"Volta o trilho para o meio da borda", L"Moves the rail back to the middle of the edge", L"Devuelve el riel al centro del borde")); rpill(r, kAiRecenter, T(L"Recentralizar", L"Recenter", L"Recentrar"), 150 * s); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Aviso de limite renovado", L"Limit renewed notice", L"Aviso de límite renovado"), T(L"Mostra o cartão como ele vai aparecer", L"Shows the card as it will appear", L"Muestra la tarjeta como aparecerá")); rpill(r, kAiPreview, T(L"Ver prévia", L"Preview", L"Ver vista previa"), 150 * s); }}),
+        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { bool inst = ClaudeExe().empty();
+            rlabel(r, L"Claude Code", inst ? T(L"Necessário para ler o uso do Claude: instala e abre o login", L"Needed to read Claude usage: installs and opens sign-in", L"Necesario para leer el uso de Claude: instala y abre el inicio de sesión")
+                                            : T(L"Instalado. Entre de novo se o login vencer", L"Installed. Sign in again if the session expires", L"Instalado. Vuelve a iniciar sesión si vence"));
+            rpill(r, kAiInstall, inst ? T(L"Instalar e entrar", L"Install and sign in", L"Instalar y entrar") : T(L"Entrar", L"Sign in", L"Entrar"), 150 * s); }}),
+    });
+    drawSection(wc[2].name, rows);
+    } else if (g_wSel == 3) {
+    rows = {
+        wShow(3),
+        dep(wBat, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Ícones e porcentagens ao lado da bandeja, como o relógio", L"Icons and percentages next to the tray, like the clock", L"Íconos y porcentajes junto a la bandeja, como el reloj")); rtoggle(kTogBatDock, r, ReadDword(L"BatDocked", 0) != 0); }}),
+    };
+    drawSection(T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios"), rows);
+    } else if (g_wSel == 4) {
+    rows = {
+        wShow(4),
+        dep(wMusic, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Só voltar, tocar/pausar e avançar, ao lado da bandeja", L"Just previous, play/pause and next, next to the tray", L"Solo anterior, reproducir/pausar y siguiente, junto a la bandeja")); rtoggle(kTogMusicDock, r, ReadDword(L"MusicDocked", 0) != 0); }}),
+        dep(wMusic && !ReadDword(L"MusicDocked", 0), {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Uma linha: capa, música e os três botões", L"One line: cover, song and the three buttons", L"Una línea: portada, canción y los tres botones")); rtoggle(kTogMusicCompact, r, ReadDword(L"MusicCompact", 0) != 0); }}),
+    };
+    drawSection(wc[4].name, rows);
+    }
+    if (!wOff.empty()) {
+        widgetGrid(wOff, true);
+        drawSection(T(L"Adicionar widgets", L"Add widgets", L"Añadir widgets"), rows, true);
+    }
+
     const bool isle = IslandOn();
     rows = {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar a ilha", L"Show the island", L"Mostrar la isla"), T(L"Hora, música, agenda, arquivos e uso de IA no topo da tela", L"Time, music, agenda, files and AI usage at the top of the screen", L"Hora, música, agenda, archivos y uso de IA en la parte superior de la pantalla")); rtoggle(kTogIsle, r, isle); }},
@@ -4207,106 +4409,6 @@ static void PaintSettings(HWND h) {
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Leve um arquivo até a ilha para guardar ou converter", L"Drag a file onto the island to save or convert it", L"Lleva un archivo hasta la isla para guardarlo o convertirlo")); rtoggle(kTogIsleDrop, r, IslandReceives()); }}),
     };
     drawSection(T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), rows);
-    struct WCard { int id, w; const wchar_t* name; const wchar_t* tip; };
-    const WCard wc[5] = {
-        {kTogDiskW, kWDisk, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), T(L"Espaço livre sempre visível na área de trabalho", L"Free space always visible on the desktop", L"Espacio libre siempre visible en el escritorio")},
-        {kTogPerfW, kWPerf, T(L"Desempenho", L"Performance", L"Rendimiento"), T(L"Mostra se o PC está lento e o que está pesando", L"Shows whether your PC is slow and what's heavy", L"Muestra si el PC está lento y qué pesa")},
-        {kTogAiW, kWAi, T(L"Uso de IA", L"AI usage", L"Uso de IA"), T(L"Limites do Claude e do ChatGPT, preso na borda da tela", L"Claude and ChatGPT limits, docked to the screen edge", L"Límites de Claude y ChatGPT, en el borde de la pantalla")},
-        {kTogBatW, kWBat, T(L"Bateria", L"Battery", L"Batería"), T(L"Bateria dos fones, mouses e teclados sem fio", L"Battery of wireless headphones, mice and keyboards", L"Batería de auriculares, ratones y teclados inalámbricos")},
-        {kTogMusicW, kWMusic, T(L"Música", L"Music", L"Música"), T(L"Mostra e controla o que está tocando no Spotify, YouTube e outros", L"Shows and controls what's playing on Spotify, YouTube and others", L"Muestra y controla lo que suena en Spotify, YouTube y otros")}};
-    rows = {{(narrow ? 3 * 136 + 24 : 2 * 136 + 12) * s, 0, [&](D2D1_RECT_F r) {
-        const float gap = 12 * s, W = r.right - r.left, w2 = (W - gap) / 2, w3 = (W - 2 * gap) / 3;
-        for (int i = 0; i < 5; ++i) {
-            D2D1_RECT_F q; // larga: 2 em cima e 3 embaixo; estreita: 2, 2 e 1
-            if (narrow) { float x = r.left + (i % 2) * (w2 + gap), yy = r.top + (i / 2) * 148 * s; q = D2D1::RectF(x, yy, i == 4 ? r.right : x + w2, yy + 136 * s); }
-            else if (i < 2) q = D2D1::RectF(r.left + i * (w2 + gap), r.top, r.left + i * (w2 + gap) + w2, r.top + 136 * s);
-            else q = D2D1::RectF(r.left + (i - 2) * (w3 + gap), r.top + 148 * s, r.left + (i - 2) * (w3 + gap) + w3, r.top + 284 * s);
-            const bool on = WidgetOn(wc[i].w), hh = hitR(wc[i].id, q, q, 16 * s);
-            card(q, 16 * s, 0x1100 + i);
-            if (hh) p.Fill(q, 16 * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.035f));
-            D2D1_RECT_F f = D2D1::RectF(q.left + 6 * s, q.top + 6 * s, q.right - 6 * s, q.top + 90 * s);
-            p.Fill(f, 10 * s, field); if (claro) p.Stroke(f, 10 * s, line, 1 * s);
-            // miniatura: formas simples numa cor só; o detalhe acende com o destaque quando ligado
-            auto ink = [&](float a) { D2D1_COLOR_F c = th.text; c.a *= a; return c; };
-            const D2D1_COLOR_F lit = ui::Mix(ink(0.6f), acc, p.A(wc[i].id * 4 + 3, on ? 1.0f : 0.0f, 200));
-            float ox = (f.left + f.right) / 2 - (i < 2 ? 100 : 66) * s, oy = f.top;
-            if (i == 2) ox = f.left; // o trilho de IA fica junto da borda (à esquerda: o "i" ocupa o canto direito)
-            auto box = [&](float x, float yy, float w, float h, float rad, D2D1_COLOR_F c) { p.Fill(D2D1::RectF(ox + x * s, oy + yy * s, ox + (x + w) * s, oy + (yy + h) * s), rad * s, c); };
-            auto path = [&](const char* d, float x, float yy, D2D1_COLOR_F c, float st) { p.Feather(d, D2D1::RectF(ox + x * s, oy + yy * s, ox + (x + 24) * s, oy + (yy + 24) * s), 24 * s, c, st); };
-            if (i == 0) { box(44, 20, 112, 44, 10, ink(0.10f)); box(56, 31, 40, 5, 2.5f, ink(0.75f)); box(56, 49, 88, 5, 2.5f, ink(0.30f)); box(56, 49, 58, 5, 2.5f, lit); }
-            else if (i == 1) { box(44, 14, 112, 56, 10, ink(0.10f)); path("M56 50h16l7-22 11 30 8-18 6 10h40", 0, 0, lit, 2.5f); }
-            else if (i == 2) {
-                box(6, 8, 30, 68, 12, ink(0.10f));
-                for (int k = 0; k < 2; ++k) {
-                    path("M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0", 9, 17 + k * 25.0f, ink(0.18f), 3);
-                    path(k ? "M12 4A8 8 0 0 1 19.88 13.39" : "M12 4A8 8 0 1 1 6.65 17.95", 9, 17 + k * 25.0f, lit, 3);
-                }
-            } else if (i == 3) {
-                box(26, 16, 80, 52, 10, ink(0.10f));
-                for (int k = 0; k < 2; ++k) {
-                    float yy = 27 + k * 19.0f;
-                    p.Stroke(D2D1::RectF(ox + 36 * s, oy + (yy - 1) * s, ox + 60 * s, oy + (yy + 12) * s), 4 * s, ink(0.30f), 2 * s);
-                    box(40, yy + 3, k ? 7.0f : 13.0f, 5, 1.5f, lit); box(67, yy + 3, k ? 20.0f : 28.0f, 5, 2.5f, ink(0.30f));
-                }
-            } else { box(16, 22, 100, 40, 10, ink(0.10f)); box(23, 29, 26, 26, 6, ink(0.30f)); box(57, 32, 34, 4.5f, 2.2f, ink(0.75f)); box(57, 47, 50, 4, 2, ink(0.30f)); box(57, 47, 22, 4, 2, lit); }
-            D2D1_RECT_F sw = D2D1::RectF(q.right - 54 * s, q.bottom - 39 * s, q.right - 12 * s, q.bottom - 13 * s);
-            p.Text(wc[i].name, D2D1::RectF(q.left + 14 * s, sw.top, sw.left - 8 * s, sw.bottom), 13, th.text);
-            switchBox(sw, wc[i].id, on);
-            float cx = q.right - 23 * s, cy = q.top + 23 * s;
-            int id = kTip0 + (int)g_setTips.size(); g_setTips.push_back(wc[i].tip);
-            D2D1_RECT_F ti = D2D1::RectF(cx - 9 * s, cy - 9 * s, cx + 9 * s, cy + 9 * s);
-            bool th2 = hitR(id, D2D1::RectF(cx - 14 * s, cy - 14 * s, cx + 14 * s, cy + 14 * s), ti, 9 * s);
-            p.TipIcon(ti, th2);
-            if (th2 || id == g_setFocus) { g_tipText = wc[i].tip; g_tipAt = ti; g_tipSide = false; }
-        }
-    }}};
-    drawSection(T(L"Na área de trabalho", L"On the desktop", L"En el escritorio"), rows, true);
-
-    rows = {
-        dep(wDisk, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar com pouco espaço", L"Warn when space is low", L"Avisar con poco espacio"), T(L"Contorno de destaque quando o disco passa do limite", L"Highlighted outline when the disk crosses the limit", L"Contorno destacado cuando el disco pasa el límite")); rtoggle(kTogDiskWarn, r, ReadDword(L"DiskWarn", 1) != 0); }}),
-        dep(wDisk && ReadDword(L"DiskWarn", 1) != 0, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite", L"Limit", L"Límite"), T(L"Espaço livre mínimo no disco", L"Minimum free space on the disk", L"Espacio libre mínimo en el disco")); rstep(r, kDiskLimMinus, kDiskLimPlus, std::to_wstring(ReadDword(L"DiskLimit", 10)) + L"%"); }}),
-        dep(wDisk, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Discos", L"Disks", L"Discos"), T(L"Quais aparecem no widget", L"Which ones the widget shows", L"Cuáles aparecen en el widget")); rseg(r, 250 * s, {T(L"Só o do Windows", L"Windows only", L"Solo el de Windows"), T(L"Todos", L"All", L"Todos")}, ReadDword(L"DiskAll", 0) ? 1 : 0, kDiskAll0); }}),
-    };
-    drawSection(wc[0].name, rows);
-
-    rows = {
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Borda", L"Edge", L"Borde"), T(L"Ou arraste o widget até outra borda", L"Or drag the widget to another edge", L"O arrastra el widget a otro borde"));
-            int e = (int)min(3ul, (unsigned long)ReadDword(L"AiEdge", 0)); int sel = e == 1 ? 0 : e == 0 ? 1 : e; // ordem na tela: esquerda, direita, topo, base
-            rseg(r, 300 * s, {T(L"Esquerda", L"Left", L"Izquierda"), T(L"Direita", L"Right", L"Derecha"), T(L"Topo", L"Top", L"Arriba"), T(L"Base", L"Bottom", L"Abajo")}, sel, kAiEdge0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Exibição", L"Display", L"Visualización"), T(L"Recolhido, o trilho vira uma faixa fina na borda", L"Collapsed, the rail becomes a thin strip on the edge", L"Recogido, el riel queda como una franja fina en el borde"));
-            rseg(r, 330 * s, {T(L"Sempre exibir", L"Always show", L"Mostrar siempre"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor"), T(L"Ocultar", L"Hide", L"Ocultar")}, NotchShowMode(), kAiShow0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite de atenção", L"Warning threshold", L"Límite de atención"), T(L"A partir daqui o anel fica amarelo", L"From here the ring turns yellow", L"Desde aquí el anillo se pone amarillo")); rstep(r, kAiWarnMinus, kAiWarnPlus, std::to_wstring(NotchWarn()) + L"%"); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Limite crítico", L"Critical threshold", L"Límite crítico"), T(L"A partir daqui o anel fica vermelho", L"From here the ring turns red", L"Desde aquí el anillo se pone rojo")); rstep(r, kAiCritMinus, kAiCritPlus, std::to_wstring(NotchCrit()) + L"%"); }}),
-    };
-    advanced(rows, kSecAi, {
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Do trilho; o cartão continua no tamanho normal", L"Of the rail; the card keeps its normal size", L"Del riel; la tarjeta mantiene su tamaño normal"));
-            rseg(r, 270 * s, {T(L"Pequeno", L"Small", L"Pequeño"), T(L"Médio", L"Medium", L"Mediano"), T(L"Grande", L"Large", L"Grande")}, (int)min(2ul, (unsigned long)ReadDword(L"AiSize", 1)), kAiSize0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Anel semanal", L"Weekly ring", L"Anillo semanal"), T(L"Um segundo anel, mais fino, com a cota da semana", L"A second, thinner ring with the weekly quota", L"Un segundo anillo, más fino, con la cuota semanal"));
-            rseg(r, 270 * s, {T(L"Desativado", L"Off", L"Desactivado"), T(L"Dentro", L"Inside", L"Dentro"), T(L"Fora", L"Outside", L"Fuera")}, NotchWeekMode(), kAiWeek0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar o restante em vez do usado", L"Show what's left instead of used", L"Mostrar lo restante en lugar de lo usado"), T(L"O anel continua enchendo pelo uso", L"The ring still fills by usage", L"El anillo sigue llenándose por el uso")); rtoggle(kAiShowLeft, r, ReadDword(L"AiShowLeft", 0) != 0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Cores dos limites", L"Threshold colors", L"Colores de los límites"), T(L"75% e 90%", L"75% and 90%", L"75% y 90%")); rpill(r, kAiLimReset, T(L"Restaurar padrões", L"Restore defaults", L"Restaurar valores"), 170 * s); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Recolher em apps de tela cheia", L"Hide in full-screen apps", L"Ocultar en apps a pantalla completa"), T(L"Vídeos, jogos e apresentações", L"Videos, games and presentations", L"Videos, juegos y presentaciones")); rtoggle(kAiHideFull, r, ReadDword(L"AiHideFull", 1) != 0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisar quando um limite renovar", L"Notify when a limit renews", L"Avisar cuando un límite se renueve"), T(L"Um cartão perto do trilho, por 8 segundos", L"A card near the rail, for 8 seconds", L"Una tarjeta cerca del riel, por 8 segundos")); rtoggle(kAiNotify, r, ReadDword(L"AiResetNotify", 1) != 0); }}),
-        dep(wAi && ReadDword(L"AiResetNotify", 1) != 0, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Som do aviso", L"Notification sound", L"Sonido del aviso"), nullptr); rtoggle(kAiSound, r, ReadDword(L"AiResetSound", 1) != 0); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Posição", L"Position", L"Posición"), T(L"Volta o trilho para o meio da borda", L"Moves the rail back to the middle of the edge", L"Devuelve el riel al centro del borde")); rpill(r, kAiRecenter, T(L"Recentralizar", L"Recenter", L"Recentrar"), 150 * s); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Aviso de limite renovado", L"Limit renewed notice", L"Aviso de límite renovado"), T(L"Mostra o cartão como ele vai aparecer", L"Shows the card as it will appear", L"Muestra la tarjeta como aparecerá")); rpill(r, kAiPreview, T(L"Ver prévia", L"Preview", L"Ver vista previa"), 150 * s); }}),
-        dep(wAi, {SH, 0, [&](D2D1_RECT_F r) { bool inst = ClaudeExe().empty();
-            rlabel(r, L"Claude Code", inst ? T(L"Necessário para ler o uso do Claude: instala e abre o login", L"Needed to read Claude usage: installs and opens sign-in", L"Necesario para leer el uso de Claude: instala y abre el inicio de sesión")
-                                            : T(L"Instalado. Entre de novo se o login vencer", L"Installed. Sign in again if the session expires", L"Instalado. Vuelve a iniciar sesión si vence"));
-            rpill(r, kAiInstall, inst ? T(L"Instalar e entrar", L"Install and sign in", L"Instalar y entrar") : T(L"Entrar", L"Sign in", L"Entrar"), 150 * s); }}),
-    });
-    drawSection(wc[2].name, rows);
-
-    rows = {
-        dep(wBat, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Ícones e porcentagens ao lado da bandeja, como o relógio", L"Icons and percentages next to the tray, like the clock", L"Íconos y porcentajes junto a la bandeja, como el reloj")); rtoggle(kTogBatDock, r, ReadDword(L"BatDocked", 0) != 0); }}),
-    };
-    drawSection(T(L"Bateria dos acessórios", L"Accessory battery", L"Batería de accesorios"), rows);
-
-    rows = {
-        dep(wMusic, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Só voltar, tocar/pausar e avançar, ao lado da bandeja", L"Just previous, play/pause and next, next to the tray", L"Solo anterior, reproducir/pausar y siguiente, junto a la bandeja")); rtoggle(kTogMusicDock, r, ReadDword(L"MusicDocked", 0) != 0); }}),
-        dep(wMusic && !ReadDword(L"MusicDocked", 0), {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Modo compacto", L"Compact mode", L"Modo compacto"), T(L"Uma linha: capa, música e os três botões", L"One line: cover, song and the three buttons", L"Una línea: portada, canción y los tres botones")); rtoggle(kTogMusicCompact, r, ReadDword(L"MusicCompact", 0) != 0); }}),
-    };
-    drawSection(wc[4].name, rows);
     } // Widgets
     } // !g_lite
 
@@ -4468,17 +4570,55 @@ static void PaintSettings(HWND h) {
         drawSection(L"", rows);
     }
 
-    if (pg == kPgTeclado) { // TECLADO: os mesmos atalhos das páginas de cada ferramenta
+    if (pg == kPgTeclado) { // TECLADO: uma linha por ação, com ícone, nome, descrição, tecla e restaurar
+        struct KeyText { int id; const char* ico; const wchar_t* name; const wchar_t* desc; };
+        const KeyText kt[kGkCount] = { // na mesma ordem de kGlobalKeys
+            {kHkClean, "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6", T(L"Abrir a Limpeza do PC", L"Open PC Cleanup", L"Abrir la Limpieza del PC"), T(L"Acha temporários e caches para apagar", L"Finds temporary files and caches to delete", L"Encuentra temporales y cachés para borrar")},
+            {kHkOcr, "M4 7V4h16v3M9 20h6M12 4v16", T(L"Ler texto da tela - OCR", L"Read screen text - OCR", L"Leer texto de la pantalla - OCR"), g_clock.ocr ? T(L"Arraste sobre a tela e o texto é copiado", L"Drag over the screen and the text is copied", L"Arrastra sobre la pantalla y el texto se copia") : T(L"O OCR está desligado em Ferramentas", L"OCR is turned off in Tools", L"El OCR está desactivado en Herramientas")},
+            {kHkRec, "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0", T(L"Gravar tela", L"Record screen", L"Grabar pantalla"), T(L"Abre a barra de gravação", L"Opens the recording bar", L"Abre la barra de grabación")},
+            {kHkAgenda, kIsIcon[kIgAgenda], T(L"Abrir a Agenda", L"Open the Agenda", L"Abrir la Agenda"), T(L"Seus compromissos e lembretes", L"Your appointments and reminders", L"Tus citas y recordatorios")},
+            {kHkFocus, "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2", T(L"Iniciar o Foco", L"Start Focus", L"Iniciar el Foco"), T(L"Começa o Pomodoro; de novo, pausa ou continua", L"Starts the Pomodoro; again, pauses or resumes", L"Empieza el Pomodoro; otra vez, pausa o continúa")},
+            {kHkPlay, kIsIcon[kIgMusic], T(L"Tocar ou pausar", L"Play or pause", L"Reproducir o pausar"), T(L"A música do Spotify, YouTube e outros", L"Music from Spotify, YouTube and others", L"La música de Spotify, YouTube y otros")},
+            {kHkSettings, kIco[kPgGeral], T(L"Abrir as Configurações", L"Open Settings", L"Abrir la Configuración"), T(L"Esta janela", L"This window", L"Esta ventana")}};
+        auto keyText = [&](D2D1_RECT_F r, const char* ico, const std::wstring& name, const std::wstring& desc, bool bad) { // o texto usa o espaço até ctlL
+            const float cy = (r.top + r.bottom) / 2, tx = r.left + 52 * s;
+            p.Feather(ico, D2D1::RectF(r.left + 16 * s, cy - 10 * s, r.left + 36 * s, cy + 10 * s), 20 * s, th.text, 1.6f);
+            p.Text(name, D2D1::RectF(tx, cy - 20 * s, ctlL - 12 * s, cy), 14, th.text);
+            p.Text(desc, D2D1::RectF(tx, cy + 1 * s, ctlL - 12 * s, cy + 19 * s), 12.5f, bad ? danger : th.text2);
+        };
         rows.clear();
-        if (!g_lite) rows.push_back(hotkeyRow(kHkClean, CleanHotkey(), T(L"Abrir a Limpeza do PC", L"Open PC Cleanup", L"Abrir la Limpieza del PC")));
-        rows.push_back(hotkeyRow(kHkOcr, OcrHotkey(), T(L"Ler texto da tela - OCR", L"Read screen text - OCR", L"Leer texto de la pantalla - OCR")));
-        if (!g_lite) rows.push_back(hotkeyRow(kHkRec, RecHotkey(), T(L"Gravar tela", L"Record screen", L"Grabar pantalla")));
+        for (int i = 0; i < kGkCount; ++i) if (GlobalKeyInEdition(i)) rows.push_back({60 * s, 0, [&, i](D2D1_RECT_F r) {
+            const GlobalKey& g = kGlobalKeys[i];
+            const DWORD key = g.get();
+            const float cy = (r.top + r.bottom) / 2;
+            const bool changed = key != g.def;
+            const D2D1_RECT_F q = D2D1::RectF(r.right - 44 * s, cy - 16 * s, r.right - 12 * s, cy + 16 * s);
+            const bool hh = changed && hitR(kHkRest0 + i, q, q, 16 * s);
+            if (hh) p.Fill(q, 16 * s, card2);
+            if (changed && (hh || g_setFocus == kHkRest0 + i)) {
+                g_tipAt = q; g_tipSide = false;
+                g_tipText = std::wstring(T(L"Restaurar: ", L"Restore: ", L"Restaurar: ")) + (g.def ? HotkeyName(g.def) : std::wstring(T(L"sem tecla", L"no key", L"sin tecla")));
+            }
+            D2D1_COLOR_F c = hh ? th.text : th.text2; if (!changed) c.a *= 0.35f;
+            p.Feather("M1 4v6h6M3.51 15a9 9 0 1 0 2.13-9.36L1 10", q, 16 * s, c, 1.7f);
+            ctlL = hotkeyBox(kt[i].id, key, q.left - 10 * s, cy);
+            std::wstring desc = kt[i].desc; bool bad = false;
+            if (g_capHot == g.id) desc = T(L"Ctrl, Alt ou Win + tecla. Nada mudou? Outro programa já usa.", L"Ctrl, Alt or Win + key. Nothing changed? Another program uses it.", L"Ctrl, Alt o Win + tecla. ¿Nada cambió? Otro programa ya la usa."); // o Windows entrega a tecla só ao dono dela
+            else if (g_capFail && g_capLast == g.id) { // recusado agora: diz a combinação e quem já usa
+                bad = true;
+                desc = HotkeyName(g_capTry) + (g_capClash >= 0 ? std::wstring(T(L" já é de: ", L" is already used by: ", L" ya es de: ")) + kt[g_capClash].name
+                                                               : std::wstring(T(L" já está em uso por outro programa", L" is already used by another program", L" ya lo usa otro programa")));
+            } else if (g_hkBusy >> i & 1) { bad = true; desc = T(L"Outro programa já usa esta tecla. Escolha outra.", L"Another program already uses this key. Pick another one.", L"Otro programa ya usa esta tecla. Elige otra."); }
+            keyText(r, kt[i].ico, kt[i].name, desc, bad);
+        }});
         drawSection(T(L"Seus atalhos", L"Your shortcuts", L"Tus atajos"), rows);
         rows.clear(); // teclas que não mudam
-        rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Pré-visualizar o arquivo", L"Preview the file", L"Vista previa del archivo"), T(L"Selecione um arquivo e aperte Espaço", L"Select a file and press Space", L"Selecciona un archivo y pulsa Espacio"));
-            ctlL = keycaps(r.right - 16 * s, (r.top + r.bottom) / 2, {T(L"Espaço", L"Space", L"Espacio")}); }});
-        if (!g_lite) rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Conversão rápida", L"Quick conversion", L"Conversión rápida"), T(L"Selecione arquivos e segure Alt", L"Select files and hold Alt", L"Selecciona archivos y mantén Alt"));
-            ctlL = keycaps(r.right - 16 * s, (r.top + r.bottom) / 2, {L"Alt"}); }});
+        rows.push_back({60 * s, 0, [&](D2D1_RECT_F r) {
+            ctlL = keycaps(r.right - 16 * s, (r.top + r.bottom) / 2, {T(L"Espaço", L"Space", L"Espacio")});
+            keyText(r, kIco[kPgVer], T(L"Pré-visualizar o arquivo", L"Preview the file", L"Vista previa del archivo"), T(L"Selecione um arquivo e aperte Espaço", L"Select a file and press Space", L"Selecciona un archivo y pulsa Espacio"), false); }});
+        if (!g_lite) rows.push_back({60 * s, 0, [&](D2D1_RECT_F r) {
+            ctlL = keycaps(r.right - 16 * s, (r.top + r.bottom) / 2, {L"Alt"});
+            keyText(r, kIco[kPgConv], T(L"Conversão rápida", L"Quick conversion", L"Conversión rápida"), T(L"Selecione arquivos e segure Alt", L"Select files and hold Alt", L"Selecciona archivos y mantén Alt"), false); }});
         drawSection(T(L"Fixos", L"Fixed", L"Fijos"), rows);
         rows = {{RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Restaurar atalhos", L"Restore shortcuts", L"Restaurar atajos"), T(L"Volta todos os atalhos ao padrão do Vizu. Esc cancela uma gravação.", L"Returns all shortcuts to Vizu's defaults. Esc cancels a recording.", L"Vuelve todos los atajos al estándar de Vizu. Esc cancela una grabación.")); rpill(r, kKeysReset, T(L"Restaurar", L"Restore", L"Restaurar"), 110 * s); }}};
         drawSection(T(L"Padrão", L"Default", L"Estándar"), rows);
@@ -4614,6 +4754,7 @@ static void PaintSettings(HWND h) {
             tipId = e.first; g_tipAt = e.second; g_tipSide = false;
             g_tipText = e.first == kNavBack ? T(L"Voltar", L"Back", L"Atrás") : e.first == kNavFwd ? T(L"Avançar", L"Forward", L"Adelante") : zoomed ? T(L"Restaurar", L"Restore", L"Restaurar") : T(L"Maximizar", L"Maximize", L"Maximizar");
         }
+        for (auto& e : g_setHits) if (!tipId && e.first >= kHkRest0 && e.first <= kHkRestLast && (e.first == g_setHot || (!g_setHot && e.first == g_setFocus))) tipId = e.first; // texto posto pela linha
         float k = g_setAnim.Get(0x50010, tipId ? 1.0f : 0.0f, 120);
         if (k > 0.01f && !g_tipText.empty()) {
             p.TipBox(g_tipText, g_tipAt, g_tipSide, sz, th.neon ? 0x1C1D22 : claro ? 0x1E2126 : 0x14161A, k);
@@ -4904,6 +5045,7 @@ static void OpenSettings() {
 static void OpenSettingsWidgets() { // pela ilha: direto na página dos ajustes dela
     if (g_settingsWnd) SettingsGo(kPgWidgets, 0); else { g_setNav = kPgWidgets; g_setPage = 0; }
     OpenSettings();
+    g_setScroll = 1e6f; // a ilha é o último grupo da página; o desenho limita ao fim
     InvalidateRect(g_settingsWnd, nullptr, FALSE);
 }
 
@@ -5594,7 +5736,7 @@ static void ResetSettings() {
         L"WallClock", L"WallClockGlass", L"WallClockColors", L"WallClockColor1", L"WallClockColor2", L"WallClockColor3", L"WallClockOpacity", L"WallClockSize", L"WallClockFont", L"WallClockFontWeight", L"WallClockFontItalic",
         L"WallCalendar", L"WallCalBox", L"WallCalOpacity", L"WallCalNumbers", L"WallCalScale", L"WallCalX", L"WallCalY",
         L"ClockOn", L"ClockFont", L"ClockSize", L"ClockScale", L"ClockDocked", L"ClockX", L"ClockY", L"DockX", L"ClockApp", L"ClockChat", L"ClockOcr", L"ClockRec", L"ClockClean", L"ClockTheft", L"ClockPomo", L"ClockAgenda", L"PomoTimes", L"PomoColors",
-        L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
+        L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"AgendaHotkey", L"FocusHotkey", L"PlayHotkey", L"SettingsHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
         L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop",
         L"DiskWidget", L"DiskWidgetX", L"DiskWidgetY", L"DiskLimit", L"DiskWarn", L"DiskAll", L"PerfWidget", L"PerfWidgetX", L"PerfWidgetY", L"PerfDocked", L"PerfDockX",
         L"BatWidget", L"BatWidgetX", L"BatWidgetY", L"BatDocked", L"BatDockX", L"MusicWidget", L"MusicWidgetX", L"MusicWidgetY", L"MusicDocked", L"MusicDockX", L"MusicCompact",

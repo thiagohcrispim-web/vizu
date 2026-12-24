@@ -317,3 +317,21 @@ arquivos: IslandFiles.inc.h
 proibido: DROPEFFECT_MOVE|SHFileOperation|IFileOperation
 motivo: a ilha guarda só o caminho do arquivo. Aceitar ou oferecer "mover" faria o Explorer apagar o original do usuário ao soltar
 origem: v20.x (ilha no topo, receber arquivos)
+
+id: tutorial-pagina-que-existe
+arquivos: Tutorial.inc.h
+proibido: (Configurações|Settings) › Monitor
+motivo: a página "Monitor" acabou na v20 e virou Widgets; o tutorial mandava a pessoa para um lugar que não existe
+origem: v20.2.0 (página Widgets nova)
+
+id: preset-musica-personalizado
+arquivos: Vizu.cpp
+exigido: case kTogBatW: case kTogMusicW:
+motivo: os presets desligam o widget de música; ligar a música precisa passar o "Estilo de uso" para Personalizado, como nos outros widgets
+origem: v20.2.0 (página Widgets nova)
+
+id: atalho-conflito-so-do-proprio
+arquivos: Vizu.cpp
+exigido: g_hkBusy >> i & 1\) != 0 && now != old
+motivo: a troca de um atalho só pode ser recusada pela tecla dele. Antes, se outro programa usasse Ctrl+Alt+R, qualquer atalho novo do Vizu era recusado como "Já está em uso"
+origem: v20.2.0 (página Teclado nova)
