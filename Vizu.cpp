@@ -31,6 +31,7 @@
 #include "InstallerUi.h"
 #include "ColorInfo.h"
 #include "Rain.inc.h"
+#include "ClipStore.h"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -793,7 +794,7 @@ static UINT g_toastDone, g_toastTotal;
 static std::vector<std::wstring> g_toastOutputs;
 static void ShowAltPopup();
 static void HideAltPopup();
-enum { WM_TRAY = WM_APP + 40, kTrayId = 1, kMenuSettings = 1, kMenuRestart, kMenuQuit, kMenuUpdates, kMenuClean };
+enum { WM_TRAY = WM_APP + 40, kTrayId = 1, kMenuSettings = 1, kMenuRestart, kMenuQuit, kMenuUpdates, kMenuClean, kMenuClip };
 static UINT g_taskbarCreated;
 static void UpdateTrayIcon();
 static void RemoveTrayIcon();
@@ -991,15 +992,18 @@ static void RecShutdown();
 static const int kHotOcr = 77;   // ler texto da tela (padrão Ctrl+Alt+T; chave OcrHotkey)
 static const int kHotClean = 78; // abrir a Limpeza (sem padrão; chave CleanHotkey)
 static const int kHotRec = 79;   // gravar a tela (padrão Ctrl+Alt+R; chave RecHotkey)
-static const int kHotAgenda = 80, kHotFocus = 81, kHotPlay = 82, kHotSettings = 83; // sem tecla por padrão (AgendaHotkey, FocusHotkey, PlayHotkey, SettingsHotkey)
+static const int kHotAgenda = 80, kHotFocus = 81, kHotPlay = 82, kHotSettings = 83, kHotClip = 84; // sem tecla por padrão (AgendaHotkey, FocusHotkey, PlayHotkey, SettingsHotkey, ClipHotkey)
 static void OpenAgendaWindow();
 static void FocusShortcut();
 static void PlayShortcut();
+static void OpenClipWindow();
+static void ClipShutdown();
 static void OnHotkey(int id) {
     if (id == kHotAgenda) { OpenAgendaWindow(); return; }
     if (id == kHotFocus) { FocusShortcut(); return; }
     if (id == kHotPlay) { PlayShortcut(); return; }
     if (id == kHotSettings) { OpenSettings(); return; }
+    if (id == kHotClip) { OpenClipWindow(); return; }
     if (id == kHotOcr) { StartOcr(); return; }
     if (id == kHotClean) { OpenCleanWindow(); return; }
     if (id == kHotRec) { RecordShortcut(); return; }
@@ -1626,7 +1630,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         EndPaint(h, &ps);
         return 0;
     }
-    case WM_DESTROY: rain::Stop(); RecShutdown(); CloseCleanBeforeQuit(); RemoveTrayIcon(); PostQuitMessage(0); return 0;
+    case WM_DESTROY: rain::Stop(); RecShutdown(); ClipShutdown(); CloseCleanBeforeQuit(); RemoveTrayIcon(); PostQuitMessage(0); return 0;
     }
     if (msg == g_taskbarCreated && g_taskbarCreated) { UpdateTrayIcon(); return 0; } // Explorer reiniciou: recoloca o ícone
     return DefWindowProcW(h, msg, wp, lp);
@@ -2870,6 +2874,7 @@ static bool AutostartEnabled();
 #include "Tutorial.inc.h"
 #include "Hearts.inc.h"
 #include "CleanUi.inc.h"
+#include "Clipboard.inc.h" // histórico da área de transferência
 #include "Widgets.inc.h"
 #include "Game.inc.h"   // segredo do Agradecimento especial
 
@@ -2901,8 +2906,9 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63,
        kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes, // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
-       kHkAgenda, kHkFocus, kHkPlay, kHkSettings, kHkRest0, kHkRestLast = kHkRest0 + 6, // atalhos novos e o botão de restaurar de cada linha
-       kWSel0, kWSelLast = kWSel0 + 4, kWAdd0, kWAddLast = kWAdd0 + 4 }; // página Widgets: escolher um ligado e adicionar um desligado
+       kHkAgenda, kHkFocus, kHkPlay, kHkSettings, kHkClip, kHkRest0, kHkRestLast = kHkRest0 + 7, // atalhos novos e o botão de restaurar de cada linha
+       kWSel0, kWSelLast = kWSel0 + 4, kWAdd0, kWAddLast = kWAdd0 + 4, // página Widgets: escolher um ligado e adicionar um desligado
+       kTogClip, kClipOpen, kClipApps }; // Ferramentas: histórico da área de transferência
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
 
 
@@ -2910,8 +2916,8 @@ static std::vector<std::wstring> FolderList();
 static std::wstring FolderListPath(bool create);
 static void CheckForUpdates(bool manual);
 
-static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
-static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
+static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Histórico da área de transferência (desligado por padrão): se você ligar, até 200 itens ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, só para o seu usuário do Windows. Não entra o que o programa de origem marca como privado, nem o que vem de KeePass, KeePassXC, 1Password, Bitwarden e dos programas que você escolher. Dá para apagar um item ou tudo.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
+static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Clipboard history (off by default): if you turn it on, up to 200 items are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, for your Windows user only. Content flagged as private by the source program is skipped, and so is anything from KeePass, KeePassXC, 1Password, Bitwarden and programs you choose. You can delete one item or everything.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
 
 static const wchar_t* kAbout =
     L"O Vizu ensina o Explorer a entender arquivos de design e fotografia: miniaturas e painel de visualização (Alt+P) "
@@ -3011,13 +3017,14 @@ static DWORD RecHotkey() { return g_lite ? 0 : ReadDword(L"RecHotkey", kRecHotke
 static DWORD AgendaHotkey() { return g_lite ? 0 : ReadDword(L"AgendaHotkey", 0); }
 static DWORD FocusHotkey() { return g_lite ? 0 : ReadDword(L"FocusHotkey", 0); }
 static DWORD PlayHotkey() { return g_lite ? 0 : ReadDword(L"PlayHotkey", 0); }
+static DWORD ClipHotkey() { return g_lite ? 0 : ReadDword(L"ClipHotkey", 0); }
 static DWORD SettingsHotkey() { return ReadDword(L"SettingsHotkey", 0); }
 struct GlobalKey { int id, hot; const wchar_t* key; DWORD def; DWORD (*get)(); };
-enum { kGkCount = 7 };
+enum { kGkCount = 8 };
 static const GlobalKey kGlobalKeys[kGkCount] = { // na ordem da página Teclado; atalho novo: acrescente aqui, em ResetSettings e em docs/AJUSTES-E-CHAVES.md
     {kHkClean, kHotClean, L"CleanHotkey", 0, CleanHotkey}, {kHkOcr, kHotOcr, L"OcrHotkey", kOcrHotkeyDefault, OcrHotkey}, {kHkRec, kHotRec, L"RecHotkey", kRecHotkeyDefault, RecHotkey},
     {kHkAgenda, kHotAgenda, L"AgendaHotkey", 0, AgendaHotkey}, {kHkFocus, kHotFocus, L"FocusHotkey", 0, FocusHotkey}, {kHkPlay, kHotPlay, L"PlayHotkey", 0, PlayHotkey},
-    {kHkSettings, kHotSettings, L"SettingsHotkey", 0, SettingsHotkey}};
+    {kHkClip, kHotClip, L"ClipHotkey", 0, ClipHotkey}, {kHkSettings, kHotSettings, L"SettingsHotkey", 0, SettingsHotkey}};
 static_assert(kHkRestLast - kHkRest0 + 1 == kGkCount, "cada atalho precisa do seu botão de restaurar");
 static UINT g_hkBusy; // bit i: outro programa já usa a tecla de kGlobalKeys[i]
 static int GlobalKeyIndex(int id) { for (int i = 0; i < kGkCount; ++i) if (kGlobalKeys[i].id == id) return i; return -1; }
@@ -3174,7 +3181,8 @@ static std::wstring NormalizeChatTarget(std::wstring v) {
     if (!path && v.find(L"://") == std::wstring::npos && v.rfind(L"mailto:", 0) != 0) v = L"https://" + v;
     return v;
 }
-static void EditChatButton(HWND owner) {
+// Caixinha com um campo de texto. true = salvou (o texto novo fica em g_chatEditText).
+static bool AskText(HWND owner, const wchar_t* title, const wchar_t* label, const wchar_t* hintText, const wchar_t* text) {
     static bool reg = false;
     if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = ChatEditProc; wc.hInstance = g_inst; wc.lpszClassName = L"VizuChatEdit"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
                 wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hIcon = LoadIcon(g_inst, MAKEINTRESOURCE(1)); RegisterClassW(&wc); reg = true; }
@@ -3184,15 +3192,15 @@ static void EditChatButton(HWND owner) {
     RECT rc = {0, 0, S(460), S(150)};
     AdjustWindowRectExForDpi(&rc, WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME, dpi);
     int w = rc.right - rc.left, hh = rc.bottom - rc.top;
-    HWND d = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"VizuChatEdit", T(L"Editar botão", L"Edit button", L"Editar botón"), WS_CAPTION | WS_SYSMENU | WS_POPUP,
+    HWND d = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"VizuChatEdit", title, WS_CAPTION | WS_SYSMENU | WS_POPUP,
                              (orc.left + orc.right - w) / 2, (orc.top + orc.bottom - hh) / 2, w, hh, owner, nullptr, g_inst, nullptr);
-    if (!d) return;
+    if (!d) return false;
     NONCLIENTMETRICSW ncm = {sizeof(ncm)}; SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
     HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
-    HWND lab = CreateWindowExW(0, L"STATIC", T(L"Site (ou programa) que o botão do relógio abre:", L"Site (or program) the clock button opens:", L"Sitio (o programa) que abre el botón del reloj:"),
+    HWND lab = CreateWindowExW(0, L"STATIC", label,
                                WS_CHILD | WS_VISIBLE, S(16), S(14), S(428), S(20), d, nullptr, g_inst, nullptr);
-    HWND ed = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", g_clock.app.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, S(16), S(40), S(428), S(26), d, (HMENU)100, g_inst, nullptr);
-    HWND hint = CreateWindowExW(0, L"STATIC", T(L"Em branco volta para o ChatGPT.", L"Leave blank to go back to ChatGPT.", L"En blanco vuelve a ChatGPT."),
+    HWND ed = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, S(16), S(40), S(428), S(26), d, (HMENU)100, g_inst, nullptr);
+    HWND hint = CreateWindowExW(0, L"STATIC", hintText,
                                 WS_CHILD | WS_VISIBLE, S(16), S(72), S(428), S(20), d, nullptr, g_inst, nullptr);
     HWND ok = CreateWindowExW(0, L"BUTTON", T(L"Salvar", L"Save", L"Guardar"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, S(248), S(106), S(96), S(30), d, (HMENU)IDOK, g_inst, nullptr);
     HWND ca = CreateWindowExW(0, L"BUTTON", T(L"Cancelar", L"Cancel", L"Cancelar"), WS_CHILD | WS_VISIBLE | WS_TABSTOP, S(348), S(106), S(96), S(30), d, (HMENU)IDCANCEL, g_inst, nullptr);
@@ -3210,8 +3218,21 @@ static void EditChatButton(HWND owner) {
     }
     if (owner) { EnableWindow(owner, TRUE); SetForegroundWindow(owner); }
     DeleteObject(font);
-    if (quit) { PostQuitMessage((int)m.wParam); return; }
-    if (g_chatEditResult == IDOK) { g_clock.app = NormalizeChatTarget(g_chatEditText); ClockSave(); ClockRender(); }
+    if (quit) { PostQuitMessage((int)m.wParam); return false; }
+    return g_chatEditResult == IDOK;
+}
+static void EditChatButton(HWND owner) {
+    if (!AskText(owner, T(L"Editar botão", L"Edit button", L"Editar botón"), T(L"Site (ou programa) que o botão do relógio abre:", L"Site (or program) the clock button opens:", L"Sitio (o programa) que abre el botón del reloj:"),
+                 T(L"Em branco volta para o ChatGPT.", L"Leave blank to go back to ChatGPT.", L"En blanco vuelve a ChatGPT."), g_clock.app.c_str())) return;
+    g_clock.app = NormalizeChatTarget(g_chatEditText); ClockSave(); ClockRender();
+}
+// Programas que a pessoa não quer no histórico, além dos quatro que ficam sempre de fora.
+static void EditClipApps(HWND owner) {
+    if (!AskText(owner, T(L"Programas ignorados", L"Ignored programs", L"Programas ignorados"), T(L"Outros programas, separados por ponto e vírgula (ex.: banco.exe):", L"Other programs, separated by semicolons (e.g. bank.exe):", L"Otros programas, separados por punto y coma (ej.: banco.exe):"),
+                 T(L"KeePass, KeePassXC, 1Password e Bitwarden já ficam sempre de fora.", L"KeePass, KeePassXC, 1Password and Bitwarden are always left out.", L"KeePass, KeePassXC, 1Password y Bitwarden siempre quedan fuera."), ReadStr(L"ClipIgnore", L"").c_str())) return;
+    std::wstring v;
+    for (const std::wstring& a : clip::SplitApps(g_chatEditText)) { const std::wstring add = (v.empty() ? L"" : L"; ") + a; if (v.size() + add.size() < 250) v += add; }
+    WriteStr(L"ClipIgnore", v);
 }
 
 static std::string RunSelfTest();
@@ -3355,7 +3376,10 @@ static void SettingsActionImpl(int id) {
     case kTogChat: g_clock.chat = !g_clock.chat; WriteDword(L"ClockChat", g_clock.chat); ClockSync(); return;
     case kChatEdit: EditChatButton(g_settingsWnd); return;
     case kTogOcrBtn: g_clock.ocrBtn = !g_clock.ocrBtn; WriteDword(L"ClockOcr", g_clock.ocrBtn); ClockSync(); return;
-    case kHkOcr: case kHkClean: case kHkRec: case kHkAgenda: case kHkFocus: case kHkPlay: case kHkSettings: CaptureHotkey(id); return;
+    case kHkOcr: case kHkClean: case kHkRec: case kHkAgenda: case kHkFocus: case kHkPlay: case kHkClip: case kHkSettings: CaptureHotkey(id); return;
+    case kTogClip: WriteDword(L"ClipOn", !ClipOn()); ClipSync(); ClipRepaint(); return;
+    case kClipOpen: OpenClipWindow(); return;
+    case kClipApps: EditClipApps(g_settingsWnd); return;
     case kTogRecBtn: g_clock.recBtn = !g_clock.recBtn; WriteDword(L"ClockRec", g_clock.recBtn); ClockSync(); return;
     case kRecOpen: OpenRecordBar(); return;
     case kAdv0: case kAdv1: case kAdv2: case kAdv3: case kAdv4: case kAdv5: g_advOpen[id - kAdv0] = !g_advOpen[id - kAdv0]; return;
@@ -3560,7 +3584,7 @@ static bool SilentAction(int id) {
     if ((id >= kHkRest0 && id <= kHkRestLast) || (id >= kWSel0 && id <= kWSelLast) || GlobalKeyIndex(id) >= 0) return true; // restaurar tem o próprio aviso
     switch (id) {
     case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kBtnReset: case kResetYes: case kNavBack: case kNavFwd: case kBtnMax: case kLinkAbout: case kLinkThanks: case kLinkTerms:
-    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kBtnFolder: case kBtnFolders:
+    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kClipOpen: case kClipApps: case kBtnFolder: case kBtnFolders:
     case kBtnQuit: case kInspect: case kChatEdit: case kOcrLang: case kAiPreview: case kTheftHist: case kBtnUpdate: case kBtnLiteUpgrade: case kSte:
     case kPrimao: case kAiInstall: case kUiFont: case kClockFont: case kWcFont: case kWcCol0: case kWcCol1: case kWcCol2: case kCalBox: case kCalNum:
     case kNeonRgb: case kRainColorCustom: case kRainCustomChars: case kRingReset: case kAiRecenter: case kNeon0: case kNeon1: case kNeon2:
@@ -3601,6 +3625,7 @@ static const wchar_t* PageName(int pg) {
 struct SIdx { int page; const wchar_t* title; const wchar_t* parent; int w = -1; }; // w: widget do ajuste (ordem de kWOrder)
 static std::vector<SIdx> SearchIndex() {
     const wchar_t* atalho = T(L"Atalho", L"Shortcut", L"Atajo");
+    const wchar_t* clipName = T(L"Área de transferência", L"Clipboard", L"Portapapeles");
     const wchar_t* limpeza = T(L"Ferramenta de Limpeza do PC", L"PC Cleanup tool", L"Herramienta de Limpieza del PC");
     const wchar_t* ocr = T(L"Ler texto da tela - OCR", L"Read screen text - OCR", L"Leer texto de la pantalla - OCR");
     const wchar_t* gravar = T(L"Gravar tela", L"Record screen", L"Grabar pantalla");
@@ -3651,6 +3676,7 @@ static std::vector<SIdx> SearchIndex() {
         {kPgWidgets, T(L"Música", L"Music", L"Música"), nullptr, 4},
         {kPgWidgets, T(L"Fixar na barra de tarefas", L"Pin to the taskbar", L"Fijar en la barra de tareas"), T(L"Música", L"Music", L"Música"), 4},
         {kPgFerr, limpeza, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), limpeza}, {kPgFerr, atalho, limpeza},
+        {kPgFerr, clipName, nullptr}, {kPgFerr, T(L"Histórico do que foi copiado", L"History of what was copied", L"Historial de lo copiado"), clipName}, {kPgFerr, T(L"Programas ignorados", L"Ignored programs", L"Programas ignorados"), clipName}, {kPgFerr, atalho, clipName},
         {kPgFerr, ocr, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), ocr}, {kPgFerr, atalho, ocr},
         {kPgFerr, gravar, nullptr}, {kPgFerr, T(L"Mostrar no relógio", L"Show on the clock", L"Mostrar en el reloj"), gravar}, {kPgFerr, atalho, gravar},
         {kPgFerr, botao, nullptr}, {kPgFerr, T(L"Endereço", L"Address", L"Dirección"), botao},
@@ -4240,6 +4266,16 @@ static void PaintSettings(HWND h) {
         advanced(rows, kSecClean, std::move(adv));
     }
     drawSection(T(L"Limpeza do PC", L"PC cleanup", L"Limpieza del PC"), rows);
+    const bool clipOn = ClipOn(); // Área de transferência
+    const std::wstring ignored = ReadStr(L"ClipIgnore", L"");
+    const std::wstring ignoredTip = std::wstring(T(L"Sempre de fora: KeePass, KeePassXC, 1Password e Bitwarden", L"Always left out: KeePass, KeePassXC, 1Password and Bitwarden", L"Siempre fuera: KeePass, KeePassXC, 1Password y Bitwarden")) + (ignored.empty() ? L"" : L"; " + ignored);
+    rows = {
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Guardar o que eu copiar", L"Save what I copy", L"Guardar lo que copio"), T(L"Até 200 textos, links, cores, imagens e arquivos, cifrados e só neste PC. Senhas marcadas pelo programa de origem não entram. Desligar não apaga o que já foi guardado.", L"Up to 200 texts, links, colors, images and files, encrypted and only on this PC. Passwords flagged by the source program are skipped. Turning it off keeps what was already saved.", L"Hasta 200 textos, enlaces, colores, imágenes y archivos, cifrados y solo en este PC. Las contraseñas marcadas por el programa de origen no entran. Apagarlo no borra lo ya guardado.")); rtoggle(kTogClip, r, clipOn); }},
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir o histórico", L"Open the history", L"Abrir el historial"), T(L"Buscar, copiar de novo, fixar e apagar", L"Search, copy again, pin and delete", L"Buscar, copiar de nuevo, fijar y borrar")); rpill(r, kClipOpen, T(L"Abrir", L"Open", L"Abrir"), 90 * s); }},
+        hotkeyRow(kHkClip, ClipHotkey(), hkName),
+        {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Programas ignorados", L"Ignored programs", L"Programas ignorados"), ignoredTip.c_str()); rpill(r, kClipApps, T(L"Editar", L"Edit", L"Editar"), 90 * s); }},
+    };
+    drawSection(T(L"Área de transferência", L"Clipboard", L"Portapapeles"), rows);
     } // Ferramentas (1)
 
     if (pg == kPgWidgets) { // WIDGETS: miniaturas dos ligados, ajustes do escolhido e os desligados para adicionar
@@ -4579,6 +4615,7 @@ static void PaintSettings(HWND h) {
             {kHkAgenda, kIsIcon[kIgAgenda], T(L"Abrir a Agenda", L"Open the Agenda", L"Abrir la Agenda"), T(L"Seus compromissos e lembretes", L"Your appointments and reminders", L"Tus citas y recordatorios")},
             {kHkFocus, "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2", T(L"Iniciar o Foco", L"Start Focus", L"Iniciar el Foco"), T(L"Começa o Pomodoro; de novo, pausa ou continua", L"Starts the Pomodoro; again, pauses or resumes", L"Empieza el Pomodoro; otra vez, pausa o continúa")},
             {kHkPlay, kIsIcon[kIgMusic], T(L"Tocar ou pausar", L"Play or pause", L"Reproducir o pausar"), T(L"A música do Spotify, YouTube e outros", L"Music from Spotify, YouTube and others", L"La música de Spotify, YouTube y otros")},
+            {kHkClip, "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1", T(L"Abrir a área de transferência", L"Open the clipboard", L"Abrir el portapapeles"), T(L"O histórico do que você copiou", L"The history of what you copied", L"El historial de lo que copiaste")},
             {kHkSettings, kIco[kPgGeral], T(L"Abrir as Configurações", L"Open Settings", L"Abrir la Configuración"), T(L"Esta janela", L"This window", L"Esta ventana")}};
         auto keyText = [&](D2D1_RECT_F r, const char* ico, const std::wstring& name, const std::wstring& desc, bool bad) { // o texto usa o espaço até ctlL
             const float cy = (r.top + r.bottom) / 2, tx = r.left + 52 * s;
@@ -5142,6 +5179,7 @@ static void ShowTrayMenu() {
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, title.c_str());
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     if (!g_lite) AppendMenuW(m, MF_STRING, kMenuClean, T(L"Limpeza", L"Cleanup", L"Limpieza"));
+    if (ClipOn()) AppendMenuW(m, MF_STRING, kMenuClip, T(L"Área de transferência", L"Clipboard", L"Portapapeles"));
     AppendMenuW(m, MF_STRING, kMenuSettings, T(L"Configurações", L"Settings", L"Configuración"));
     AppendMenuW(m, MF_STRING, kMenuUpdates, T(L"Atualizações", L"Updates", L"Actualizaciones"));
     AppendMenuW(m, MF_STRING, kMenuRestart, T(L"Reiniciar", L"Restart", L"Reiniciar"));
@@ -5152,6 +5190,7 @@ static void ShowTrayMenu() {
     DestroyMenu(m);
     if (cmd == kMenuSettings) OpenSettings();
     else if (cmd == kMenuClean) OpenCleanWindow();
+    else if (cmd == kMenuClip) OpenClipWindow();
     else if (cmd == kMenuUpdates) CheckForUpdates(true);
     else if (cmd == kMenuRestart) RestartSelf();
     else if (cmd == kMenuQuit) PostMessage(g_wnd, WM_CLOSE, 0, 0);
@@ -5609,11 +5648,15 @@ static int Uninstall(bool silent, bool ask) {
         RemoveDirectoryW(data.c_str()); // só some se estiver vazia
     }
     // Configurações (tema, fontes, relógio, agenda, widgets): só saem se o usuário pedir; na remoção silenciosa ficam.
-    if (!silent && MessageBoxW(nullptr, T(L"Apagar também as suas configurações do Vizu (tema, fontes, relógio, agenda e widgets)?\n\nSe for instalar o Vizu de novo e quiser manter tudo como está, escolha Não.",
-                                          L"Also delete your Vizu settings (theme, fonts, clock, agenda and widgets)?\n\nIf you plan to reinstall Vizu and keep everything as it is, choose No.",
-                                          L"¿Borrar también tu configuración de Vizu (tema, fuentes, reloj, agenda y widgets)?\n\nSi vas a instalar Vizu de nuevo y quieres conservar todo, elige No."),
-                                L"Vizu", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+    if (!silent && MessageBoxW(nullptr, T(L"Apagar também as suas configurações do Vizu (tema, fontes, relógio, agenda e widgets) e o histórico da área de transferência?\n\nSe for instalar o Vizu de novo e quiser manter tudo como está, escolha Não.",
+                                          L"Also delete your Vizu settings (theme, fonts, clock, agenda and widgets) and the clipboard history?\n\nIf you plan to reinstall Vizu and keep everything as it is, choose No.",
+                                          L"¿Borrar también tu configuración de Vizu (tema, fuentes, reloj, agenda y widgets) y el historial del portapapeles?\n\nSi vas a instalar Vizu de nuevo y quieres conservar todo, elige No."),
+                                L"Vizu", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
         RegDeleteTreeW(HKEY_CURRENT_USER, kCfgKey);
+        clip::Store s(DataPath(L"area-de-transferencia"));
+        s.Load(); s.Clear(); s.Save(); s.Load(); // o segundo Load apaga imagens que sobraram fora da lista
+        RemoveDirectoryW(DataPath(L"area-de-transferencia").c_str());
+    }
     if (!silent) MessageBoxW(nullptr, T(L"Vizu removido.", L"Vizu removed.", L"Vizu eliminado."), L"Vizu", MB_ICONINFORMATION);
     return 0;
 }
@@ -5736,7 +5779,7 @@ static void ResetSettings() {
         L"WallClock", L"WallClockGlass", L"WallClockColors", L"WallClockColor1", L"WallClockColor2", L"WallClockColor3", L"WallClockOpacity", L"WallClockSize", L"WallClockFont", L"WallClockFontWeight", L"WallClockFontItalic",
         L"WallCalendar", L"WallCalBox", L"WallCalOpacity", L"WallCalNumbers", L"WallCalScale", L"WallCalX", L"WallCalY",
         L"ClockOn", L"ClockFont", L"ClockSize", L"ClockScale", L"ClockDocked", L"ClockX", L"ClockY", L"DockX", L"ClockApp", L"ClockChat", L"ClockOcr", L"ClockRec", L"ClockClean", L"ClockTheft", L"ClockPomo", L"ClockAgenda", L"PomoTimes", L"PomoColors",
-        L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"AgendaHotkey", L"FocusHotkey", L"PlayHotkey", L"SettingsHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
+        L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"AgendaHotkey", L"FocusHotkey", L"PlayHotkey", L"SettingsHotkey", L"ClipOn", L"ClipIgnore", L"ClipHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
         L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop",
         L"DiskWidget", L"DiskWidgetX", L"DiskWidgetY", L"DiskLimit", L"DiskWarn", L"DiskAll", L"PerfWidget", L"PerfWidgetX", L"PerfWidgetY", L"PerfDocked", L"PerfDockX",
         L"BatWidget", L"BatWidgetX", L"BatWidgetY", L"BatDocked", L"BatDockX", L"MusicWidget", L"MusicWidgetX", L"MusicWidgetY", L"MusicDocked", L"MusicDockX", L"MusicCompact",
@@ -5879,6 +5922,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     if (args.find(L"/settings") != std::wstring::npos) OpenSettings();
     if (wasReset) SetToast(T(L"Ajustes redefinidos", L"Settings reset", L"Ajustes restablecidos"));
     WidgetsStart();
+    ClipSync(); // histórico da área de transferência, se estiver ligado
     if (openClean) OpenCleanWindow();
     SetTimer(g_wnd, kUpdateTimer, 60 * 1000, nullptr); // primeira verificação um minuto depois de iniciar
     // "/ring a b c" abre o menu circular para esses arquivos; "/resize", "/pages" e "/crop" abrem as ferramentas

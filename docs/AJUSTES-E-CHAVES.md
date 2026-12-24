@@ -77,6 +77,8 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Ferramentas | Botão de gravar | `ClockRec` | `kTogRecBtn` |
 | Ferramentas | Botão do chat | `ClockChat` | `kTogChat` |
 | Ferramentas | Programa ou site do chat | `ClockApp` | `kChatEdit` |
+| Ferramentas | Histórico da área de transferência | `ClipOn` | `kTogClip` |
+| Ferramentas | Programas ignorados no histórico | `ClipIgnore` | `kClipApps` |
 | Wall Engine | Chuva digital ou Olho | `RainEnabled` `EyeOn` | `kLive0` |
 | Wall Engine | Cor da chuva | `RainColor` | `kRainColor0` `kRainColorCustom` |
 | Wall Engine | Opacidade da chuva | `RainOpacity` | `kRainOpacityMinus` |
@@ -104,6 +106,7 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Teclado | Atalho da Agenda | `AgendaHotkey` | `kHkAgenda` |
 | Teclado | Atalho do Foco | `FocusHotkey` | `kHkFocus` |
 | Teclado | Atalho de tocar ou pausar | `PlayHotkey` | `kHkPlay` |
+| Teclado | Atalho da área de transferência | `ClipHotkey` | `kHkClip` |
 | Teclado | Atalho das Configurações | `SettingsHotkey` | `kHkSettings` |
 
 ## Mudam fora das Configurações
@@ -120,7 +123,7 @@ Arrastando um widget, redimensionando a janela ou na barra de gravação.
 ## Ficam ao redefinir
 
 "Redefinir ajustes" apaga tudo o que está acima, menos `Language` e `SendReports`, e não toca nestas chaves
-nem nos arquivos da agenda e da ilha. "Abrir com o Windows" segue o estilo Designer, aplicado em seguida.
+nem nos arquivos da agenda, da ilha e da área de transferência. "Abrir com o Windows" segue o estilo Designer, aplicado em seguida.
 
 - Escolhas da pessoa: `Language` `SendReports`
 - Instalação: `Edition` `VectorConverterInstalled` `TutorialRev` `LastUpdateCheck` `Theme`

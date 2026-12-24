@@ -335,3 +335,15 @@ arquivos: Vizu.cpp
 exigido: g_hkBusy >> i & 1\) != 0 && now != old
 motivo: a troca de um atalho só pode ser recusada pela tecla dele. Antes, se outro programa usasse Ctrl+Alt+R, qualquer atalho novo do Vizu era recusado como "Já está em uso"
 origem: v20.2.0 (página Teclado nova)
+
+id: clipboard-privacidade-antes-de-ler
+arquivos: Clipboard.inc.h
+exigido: const HWND owner = GetClipboardOwner\(\);[\s\S]*?OpenClipboard\(g_clip\.wnd\)[\s\S]*?const bool ok = clip::MayStore\(m\) && clip::SourceOk\(
+motivo: o histórico da área de transferência só pode ler o conteúdo depois de conferir as marcas de privacidade (ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory) e a lista de programas ignorados. O dono precisa ser lido ANTES do OpenClipboard: depois dele vinha vazio e uma cópia do KeePassXC entrava no histórico
+origem: v20.x (histórico da área de transferência)
+
+id: clipboard-fora-do-log
+arquivos: Clipboard.inc.h
+proibido: KeyLog|DIAG_|diag::
+motivo: nada do que a pessoa copia pode ir para o log nem para os relatórios, que viram issues públicas
+origem: v20.x (histórico da área de transferência)

@@ -118,6 +118,9 @@ seu PC (`.claude\.credentials.json` e `.codex\auth.json`) e consulta o uso diret
 O token vai só para o serviço dono dele e o Vizu nunca o grava. Perto de vencer, o Vizu roda `claude -p` escondido para o próprio
 Claude Code renovar o login. O botão "Instalar e entrar" usa o instalador oficial da Anthropic (`claude.ai/install.ps1`). A ideia veio do
 [Codenotch](https://github.com/vinzdg/codenotch) (MIT, © 2026 Vinz). O **widget de bateria** só lê o Windows, sem internet.
+O **histórico da área de transferência** (desligado por padrão, em Configurações › Ferramentas) guarda até 200 itens só neste PC, cifrados
+com a DPAPI do Windows. Não entra o que o programa de origem marca como privado, nem o que vem do KeePass, KeePassXC, 1Password, Bitwarden
+e dos programas que você escolher. Dá para apagar um item ou tudo.
 A política de privacidade do GitHub se aplica à consulta de atualização:
 https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 
