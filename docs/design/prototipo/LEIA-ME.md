@@ -58,6 +58,7 @@ Como o Direct2D reproduz o que é CSS no protótipo:
 `Configuracoes-e-Ilha.html`: protótipo navegável em um arquivo só, sem internet (a fonte Inter vai embutida). O programa segue esta tela: as Configurações em `Vizu.cpp` e a ilha em `Island.inc.h`, `IslandOpen.inc.h` e `IslandFiles.inc.h`.
 
 - **Páginas completas:** Geral, Widgets e Teclado. As outras cinco mostram só os nomes dos ajustes, iguais aos da v20.
+- **Mudou depois do protótipo (24/12/2026):** Widgets virou "Seus widgets" (miniaturas dos ligados), ajustes do escolhido, "Adicionar widgets" (os desligados) e a ilha no fim. Teclado tem uma linha de 60 px por ação, com ícone, nome, descrição, tecla e restaurar. Nas duas páginas vale o programa.
 - **Ilha:** fechada, com atividade ao vivo (música, foco, compromisso), as 5 abas abertas e recebendo um arquivo, nos formatos Notch e Pílula. Os ajustes dela ficam em Widgets, no grupo "Ilha no topo".
 - **Barra tracejada embaixo:** controles do protótipo, não faz parte do Vizu. Troca tema, formato e estado da ilha, mostra o conteúdo vazio, as animações reduzidas e a tabela "Todos os estados" (normal, com o cursor, foco e desativado).
 - **Link direto:** o endereço guarda o estado, por exemplo `#pagina=widgets&tema=crispy&formato=pilula&ilha=agenda`. Em `ilha`: `fechada`, `vivo-musica`, `vivo-foco`, `vivo-agenda`, `inicio`, `musica`, `agenda`, `arquivos`, `ia`, `recebendo`. `vazio=1` e `reduz=1` ligam os outros dois.

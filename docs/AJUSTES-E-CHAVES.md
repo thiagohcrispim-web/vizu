@@ -101,6 +101,10 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Teclado | Atalho de copiar texto | `OcrHotkey` | `kHkOcr` |
 | Teclado | Atalho da Limpeza | `CleanHotkey` | `kHkClean` |
 | Teclado | Atalho de gravar | `RecHotkey` | `kHkRec` |
+| Teclado | Atalho da Agenda | `AgendaHotkey` | `kHkAgenda` |
+| Teclado | Atalho do Foco | `FocusHotkey` | `kHkFocus` |
+| Teclado | Atalho de tocar ou pausar | `PlayHotkey` | `kHkPlay` |
+| Teclado | Atalho das Configurações | `SettingsHotkey` | `kHkSettings` |
 
 ## Mudam fora das Configurações
 
