@@ -17,6 +17,7 @@ struct IslandShelf {
     std::vector<std::wstring> over;
     int zone = 0;                   // 1 Guardar, 2 Converter
     bool convertible = false, dragOut = false;
+    HWND at = nullptr;              // em qual ilha (há uma por monitor)
 };
 static IslandShelf g_isf;
 enum { kIsFilesShown = 5, kIsFilesMax = 50, kIsFormats = 4 };
@@ -24,7 +25,8 @@ static const ops::Format kIsFormat[kIsFormats] = {ops::kPng, ops::kJpg, ops::kPd
 
 static bool IslandReceives() { return ReadDword(L"IslandDrop", 1) != 0; }
 static void IslandRender(bool force);
-static void IslandSetOpen(bool open, bool front = false);
+static void IslandSetOpen(bool open);
+static bool IslandReceiving() { return !g_isf.over.empty() && g_isf.at == g_is.wnd; }
 
 // O que a seleção inteira aceita: 0 nada, 1 só PDF (Word, Excel, PowerPoint), 2 todos os formatos.
 static int IslandConverts(const std::vector<std::wstring>& f) {
@@ -164,12 +166,10 @@ static void IslandFilesPanel(IsDraw& d, float x, float y, float w) {
         if (f.sel && !f.missing) { const float in = 0.75f * s; p.Stroke(D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in), 14 * s - in, d.k(c.acc), 1.5f * s); }
         IslandFilePic(d, f, D2D1::RectF(cx + 12 * s, y + 12 * s, cx + cw - 12 * s, y + 54 * s));
         d.text(f.missing ? T(L"Não encontrado", L"Not found", L"No encontrado") : PathFindFileNameW(f.path.c_str()), cx + 8 * s, y + 61 * s, cw - 16 * s, 16, 12, f.missing ? c.text2 : c.text, false, DWRITE_TEXT_ALIGNMENT_CENTER);
-        const float show = d.live && g_is.focus == kIhCut0 + i ? 1 : hv;
-        if (show > 0) {
-            p.Fill(cut, 12 * s, d.k(c.bg, show)); p.Fill(cut, 12 * s, d.k(c.card2, show * (0.6f + 0.4f * hc)));
-            d.icon("M18 6L6 18M6 6l12 12", cut.left + 5.5f * s, cut.top + 5.5f * s, 13, ui::Mix(ui::Rgba(0, 0), c.text, show), 2);
+        if (hv > 0) {
+            p.Fill(cut, 12 * s, d.k(c.bg, hv)); p.Fill(cut, 12 * s, d.k(c.card2, hv * (0.6f + 0.4f * hc)));
+            d.icon("M18 6L6 18M6 6l12 12", cut.left + 5.5f * s, cut.top + 5.5f * s, 13, ui::Mix(ui::Rgba(0, 0), c.text, hv), 2);
         }
-        d.ring(kIhCut0 + i, cut, 12 * s); d.ring(kIhFile0 + i, r, 14 * s);
     }
     // rodapé: quantos, ou os formatos da conversão
     y += 96 * s;
@@ -237,6 +237,7 @@ static std::vector<std::wstring> IslandDropFiles(IDataObject* o) {
 }
 class IslandDrop : public IDropTarget {
     LONG ref_ = 1;
+    Island* isle_; // a ilha deste monitor
     IDropTargetHelper* help_ = nullptr; // a imagem do arquivo que segue o cursor
     int zoneAt(POINTL q) {
         RECT r; GetWindowRect(g_is.wnd, &r);
@@ -249,7 +250,7 @@ class IslandDrop : public IDropTarget {
     }
     void end() { g_isf.over.clear(); g_isf.zone = 0; }
 public:
-    IslandDrop() { CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&help_)); }
+    explicit IslandDrop(Island* isle) : isle_(isle) { CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&help_)); }
     virtual ~IslandDrop() { if (help_) help_->Release(); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
         if (id != IID_IUnknown && id != IID_IDropTarget) { *out = nullptr; return E_NOINTERFACE; }
@@ -258,7 +259,8 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&ref_); }
     ULONG STDMETHODCALLTYPE Release() override { const LONG n = InterlockedDecrement(&ref_); if (!n) delete this; return n; }
     HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* o, DWORD, POINTL q, DWORD* e) override {
-        end();
+        IslandUse use(isle_);
+        end(); g_isf.at = g_is.wnd;
         if (IslandReceives() && !g_isf.dragOut) g_isf.over = IslandDropFiles(o);
         if (!g_isf.over.empty()) {
             g_isf.convertible = IslandConverts(g_isf.over) != 0;
@@ -269,16 +271,19 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL q, DWORD* e) override {
+        IslandUse use(isle_);
         *e = over(q, *e);
         POINT pt = {q.x, q.y}; if (help_) help_->DragOver(&pt, *e);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DragLeave() override { // saiu ou desistiu: volta para como estava
+        IslandUse use(isle_);
         end(); IslandRender(true);
         if (help_) help_->DragLeave();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Drop(IDataObject* o, DWORD, POINTL q, DWORD* e) override {
+        IslandUse use(isle_);
         *e = over(q, *e);
         POINT pt = {q.x, q.y}; if (help_) help_->Drop(o, &pt, *e);
         const int z = g_isf.zone;
@@ -288,7 +293,7 @@ public:
         IslandFilesAdd(got);
         g_isf.formats = z == 2;
         g_is.tabFrom = g_is.tab = kIgFiles; g_is.tabT0 = -1e9;
-        if (g_is.open) { IslandFilesPics(false); IslandRender(true); } else IslandSetOpen(true, true);
+        if (g_is.open) { IslandFilesPics(false); IslandRender(true); } else IslandSetOpen(true);
         return S_OK;
     }
 };
@@ -332,13 +337,13 @@ static bool IslandFilesAct(int id) { // cliques da aba; false = não é daqui
     } else if (id >= kIhCut0 && id < kIhCut0 + kIsFilesShown) {
         const int i = first + id - kIhCut0;
         if (i < (int)v.size()) { v.erase(v.begin() + i); IslandFilesSave(); }
-    } else if (id == kIhClear) { v.clear(); g_isf.formats = false; g_is.focus = 0; IslandFilesSave(); }
+    } else if (id == kIhClear) { v.clear(); g_isf.formats = false; IslandFilesSave(); }
     else if (id == kIhConv) g_isf.formats = true;
     else if (id >= kIhFmt0 && id < kIhFmt0 + kIsFormats) {
         const std::vector<std::wstring> sel = IslandFilesSel();
         const int can = IslandConverts(sel);
         const ops::Format f = kIsFormat[id - kIhFmt0];
-        g_isf.formats = false; g_is.focus = 0;
+        g_isf.formats = false;
         if (can) {
             jobs::Job j = BaseJob();
             j.format = f;

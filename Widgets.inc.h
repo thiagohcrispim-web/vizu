@@ -564,7 +564,7 @@ static void WidgetMenu(int k, POINT pt) {
     else if (cmd == kHide) { WriteDword(WKey(k), 0); PostMessageW(g_wd[k].wnd, WM_APP + 70, k, 0); } // fecha fora do laço do menu
 }
 
-static void WidgetsRenderAll() { for (int k = 0; k < kWCount; ++k) WidgetRender(k); IslandRender(true); }
+static void WidgetsRenderAll() { for (int k = 0; k < kWCount; ++k) WidgetRender(k); IslandRenderAll(); }
 
 // ---------- janela ----------
 
@@ -754,4 +754,4 @@ static void WidgetDock(int k, bool on) {
     WidgetEnable(k, false); WidgetEnable(k, true); // recria na posição certa
 }
 
-static void WidgetsStart() { for (int k = 0; k < kWCount; ++k) WidgetEnable(k, WidgetOn(k)); IslandEnable(IslandOn()); }
+static void WidgetsStart() { for (int k = 0; k < kWCount; ++k) WidgetEnable(k, WidgetOn(k)); IslandSync(); }
