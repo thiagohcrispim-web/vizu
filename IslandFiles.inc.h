@@ -25,7 +25,7 @@ static const ops::Format kIsFormat[kIsFormats] = {ops::kPng, ops::kJpg, ops::kPd
 
 static bool IslandReceives() { return ReadDword(L"IslandDrop", 1) != 0; }
 static void IslandRender(bool force);
-static void IslandSetOpen(bool open);
+static void IslandSetOpen(bool open, int tab = -1);
 static bool IslandReceiving() { return !g_isf.over.empty() && g_isf.at == g_is.wnd; }
 
 // O que a seleção inteira aceita: 0 nada, 1 só PDF (Word, Excel, PowerPoint), 2 todos os formatos.
@@ -292,8 +292,8 @@ public:
         if (*e == DROPEFFECT_NONE || got.empty()) { IslandRender(true); return S_OK; }
         IslandFilesAdd(got);
         g_isf.formats = z == 2;
-        g_is.tabFrom = g_is.tab = kIgFiles; g_is.tabT0 = -1e9;
-        if (g_is.open) { IslandFilesPics(false); IslandRender(true); } else IslandSetOpen(true);
+        if (g_is.open) { g_is.tabFrom = g_is.tab = kIgFiles; g_is.tabT0 = -1e9; IslandFilesPics(false); IslandRender(true); }
+        else IslandSetOpen(true, kIgFiles);
         return S_OK;
     }
 };

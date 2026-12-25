@@ -2903,7 +2903,8 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        // WallEngine (v19.8): WallClock e Calendário no fundo
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
-       kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, kIsleMon0, kIsleMon1, kIsleMon2, kIsleMon3, // ilha no topo
+       kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, kIsleMon0, kIsleMon1, kIsleMon2, kIsleMon3, kIsleSpeed0, kIsleSpeed1, kIsleSpeed2,
+       kIsleTab0, kIsleTab1, kIsleTab2, kIsleTab3, kIsleTab4, kIsleBlk0, kIsleBlk1, kIsleBlk2, kIsleBlk3, kIsleBlk4, kIsleBlk5, // ilha no topo
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63,
        kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes, // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
@@ -2975,7 +2976,7 @@ enum { kSetOpenKey = 0x40000 };
 static void CloseSettings();
 static int g_setPage; // 0 = Configurações, 1 = Sobre o programa, 2 = Agradecimentos
 // v20: 8 páginas na barra lateral (Geral, Visualizar, Converter, Relógio e Agenda, Widgets, Ferramentas, Wall Engine, Teclado)
-enum { kPgGeral, kPgVer, kPgConv, kPgRelogio, kPgWidgets, kPgFerr, kPgWall, kPgTeclado, kPgCount };
+enum { kPgGeral, kPgVer, kPgConv, kPgRelogio, kPgWidgets, kPgIsle, kPgFerr, kPgWall, kPgTeclado, kPgCount };
 static int g_setNav;                 // página aberta
 static bool g_navMini;               // barra lateral recolhida (só ícones)
 static std::wstring g_setQuery;      // texto da busca
@@ -3485,6 +3486,9 @@ static void SettingsActionImpl(int id) {
     case kTogIsleDrop: WriteDword(L"IslandDrop", !IslandReceives()); return;
     case kTogIsleLive: WriteDword(L"IslandLive", !IslandLive()); IslandSync(); return;
     case kIsleMon0: case kIsleMon1: case kIsleMon2: case kIsleMon3: IslandMonToggle(id - kIsleMon0); IslandSync(); return;
+    case kIsleSpeed0: case kIsleSpeed1: case kIsleSpeed2: WriteDword(L"IslandSpeed", (DWORD)(id - kIsleSpeed0)); IslandSetSpeed(); return;
+    case kIsleTab0: case kIsleTab1: case kIsleTab2: case kIsleTab3: case kIsleTab4: IslandTabToggle(id - kIsleTab0); IslandRenderAll(); return;
+    case kIsleBlk0: case kIsleBlk1: case kIsleBlk2: case kIsleBlk3: case kIsleBlk4: case kIsleBlk5: IslandBlockToggle(id - kIsleBlk0); IslandRenderAll(); return;
     case kTogAiW: WriteDword(L"AiWidget", !WidgetOn(kWAi)); WidgetEnable(kWAi, WidgetOn(kWAi)); return;
     case kTogBatW: WriteDword(L"BatWidget", !WidgetOn(kWBat)); WidgetEnable(kWBat, WidgetOn(kWBat)); return;
     case kAiInstall: ClaudeInstallAndLogin(); return;
@@ -3640,6 +3644,7 @@ static const wchar_t* PageName(int pg) {
     case kPgConv: return T(L"Converter", L"Convert", L"Convertir");
     case kPgRelogio: return T(L"Relógio e Agenda", L"Clock and Agenda", L"Reloj y Agenda");
     case kPgWidgets: return L"Widgets";
+    case kPgIsle: return T(L"Ilha", L"Island", L"Isla");
     case kPgFerr: return T(L"Ferramentas", L"Tools", L"Herramientas");
     case kPgWall: return L"Wall Engine";
     default: return T(L"Teclado", L"Keyboard", L"Teclado");
@@ -3682,12 +3687,16 @@ static std::vector<SIdx> SearchIndex() {
         {kPgRelogio, T(L"Agenda", L"Agenda", L"Agenda"), nullptr},
         {kPgRelogio, T(L"Google Agenda", L"Google Calendar", L"Google Calendar"), T(L"Agenda", L"Agenda", L"Agenda")},
         {kPgRelogio, T(L"Foco (Pomodoro)", L"Focus (Pomodoro)", L"Foco (Pomodoro)"), nullptr},
-        {kPgWidgets, T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), nullptr},
-        {kPgWidgets, T(L"Formato da ilha", L"Island shape", L"Forma de la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
-        {kPgWidgets, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
-        {kPgWidgets, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
-        {kPgWidgets, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
-        {kPgWidgets, T(L"Monitores da ilha", L"Island monitors", L"Monitores de la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
+        {kPgIsle, T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), nullptr},
+        {kPgIsle, T(L"Formato da ilha", L"Island shape", L"Forma de la isla"), nullptr},
+        {kPgIsle, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), nullptr},
+        {kPgIsle, T(L"Tamanho da ilha", L"Island size", L"Tamaño de la isla"), nullptr},
+        {kPgIsle, T(L"Velocidade da ilha", L"Island speed", L"Velocidad de la isla"), nullptr},
+        {kPgIsle, T(L"Monitores da ilha", L"Island monitors", L"Monitores de la isla"), nullptr},
+        {kPgIsle, T(L"Abas da ilha", L"Island tabs", L"Pestañas de la isla"), nullptr},
+        {kPgIsle, T(L"Blocos do Início", L"Home blocks", L"Bloques de Inicio"), nullptr},
+        {kPgIsle, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), nullptr},
+        {kPgIsle, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), nullptr},
         {kPgWidgets, T(L"Seus widgets", L"Your widgets", L"Tus widgets"), nullptr},
         {kPgWidgets, T(L"Adicionar widgets", L"Add widgets", L"Añadir widgets"), nullptr},
         {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr, 0},
@@ -3862,6 +3871,7 @@ static void PaintSettings(HWND h) {
         "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3",
         "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2",
         "M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",
+        "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v2a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V3",
         "M13 2L3 14h9l-1 8 10-12h-9l1-8z",
         "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4",
         "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"};
@@ -4188,6 +4198,7 @@ static void PaintSettings(HWND h) {
             T(L"Troque o formato de um arquivo em um gesto.", L"Change a file's format in one gesture.", L"Cambia el formato de un archivo en un gesto."),
             T(L"Hora e compromissos sempre à mão.", L"Time and appointments always at hand.", L"Hora y citas siempre a mano."),
             T(L"Informações sempre à vista.", L"Information always in sight.", L"Información siempre a la vista."),
+            T(L"Hora, música, agenda e arquivos no topo da tela.", L"Time, music, agenda and files at the top of the screen.", L"Hora, música, agenda y archivos en la parte superior."),
             T(L"Atalhos para o trabalho do dia a dia.", L"Shortcuts for everyday work.", L"Atajos para el trabajo diario."),
             T(L"Wallpaper animado, relógio e calendário no fundo da sua área de trabalho.", L"Animated wallpaper, clock and calendar on your desktop background.", L"Fondo animado, reloj y calendario en el fondo de tu escritorio."),
             T(L"Todos os atalhos em um só lugar. Clique e aperte as teclas.", L"All shortcuts in one place. Click and press the keys.", L"Todos los atajos en un solo lugar. Haz clic y pulsa las teclas.")};
@@ -4447,6 +4458,9 @@ static void PaintSettings(HWND h) {
         drawSection(T(L"Adicionar widgets", L"Add widgets", L"Añadir widgets"), rows, true);
     }
 
+    } // Widgets
+
+    if (pg == kPgIsle) { // ILHA
     const bool isle = IslandOn();
     rows = {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Mostrar a ilha", L"Show the island", L"Mostrar la isla"), T(L"Hora, música, agenda, arquivos e uso de IA no topo da tela", L"Time, music, agenda, files and AI usage at the top of the screen", L"Hora, música, agenda, archivos y uso de IA en la parte superior de la pantalla")); rtoggle(kTogIsle, r, isle); }},
@@ -4486,11 +4500,44 @@ static void PaintSettings(HWND h) {
             ctlL = x + 8 * s;
         }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Vale para a ilha fechada e para a aberta", L"Applies to the closed and the open island", L"Vale para la isla cerrada y para la abierta")); rstep(r, kIsleSizeMinus, kIsleSizePlus, std::to_wstring(IslandSize()) + L"%"); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Velocidade", L"Speed", L"Velocidad"), T(L"Só das animações da ilha", L"Only for the island's animations", L"Solo de las animaciones de la isla")); rseg(r, 0, {T(L"Lenta", L"Slow", L"Lenta"), L"Normal", T(L"Rápida", L"Fast", L"Rápida")}, (int)IslandSpeed(), kIsleSpeed0); }}),
+    };
+    drawSection(T(L"Aparência", L"Appearance", L"Apariencia"), rows);
+
+    // cartões de ligar e desligar: ícone, nome e, nos blocos, a posição
+    auto pick = [&](D2D1_RECT_F r, int n, int cols, int id0, const char* const* ic, auto name, auto pos, bool full) {
+        const float gap = 10 * s, cw = (r.right - r.left - 32 * s - (cols - 1) * gap) / cols;
+        for (int i = 0; i < n; ++i) {
+            const float cx = r.left + 16 * s + (i % cols) * (cw + gap), cy = r.top + 14 * s + (i / cols) * 74 * s;
+            const D2D1_RECT_F q = D2D1::RectF(cx, cy, cx + cw, cy + 64 * s);
+            const int at = pos(i); // 0: desligado
+            const bool hh = hitR(id0 + i, q, q, 14 * s);
+            const float a = !at && full ? 0.45f : 1; // já há 3: tire um para pôr este
+            auto fade = [&](D2D1_COLOR_F c) { c.a *= a; return c; };
+            p.Fill(q, 14 * s, fade(hh ? ui::Mix(card2, th.text, 0.06f) : card2));
+            if (at) { const float in = 1 * s; p.Stroke(D2D1::RectF(q.left + in, q.top + in, q.right - in, q.bottom - in), 13 * s, acc, 2 * s); }
+            p.Feather(ic[i], D2D1::RectF(q.left, q.top + 10 * s, q.right, q.top + 30 * s), 18 * s, fade(at ? th.text : th.text2), 1.7f);
+            p.Text(name(i), D2D1::RectF(q.left + 6 * s, q.top + 35 * s, q.right - 6 * s, q.top + 55 * s), 13, fade(at ? th.text : th.text2), at ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+            if (at && id0 == kIsleBlk0) p.Text(std::to_wstring(at), D2D1::RectF(q.right - 28 * s, q.top + 6 * s, q.right - 12 * s, q.top + 24 * s), 12, th.text2, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+    };
+    rows = {dep(isle, {92 * s, 0, [&](D2D1_RECT_F r) { pick(r, kIgCount, kIgCount, kIsleTab0, kIsIcon, IslandTabName, [](int i) { return (int)IslandTabOn(i); }, false); }})};
+    drawSection(T(L"Abas", L"Tabs", L"Pestañas"), rows);
+
+    const auto blocks = IslandBlocks();
+    const int bCols = narrow ? 2 : 3, bLines = (kIbCount + bCols - 1) / bCols;
+    rows = {dep(isle, {(bLines * 74 + 18) * s, 0, [&](D2D1_RECT_F r) {
+        pick(r, kIbCount, bCols, kIsleBlk0, kIsBlockIcon, IslandBlockName, [&](int i) { const auto it = std::find(blocks.begin(), blocks.end(), i); return it == blocks.end() ? 0 : (int)(it - blocks.begin()) + 1; }, blocks.size() >= kIbMax);
+    }})};
+    wchar_t bt[64]; swprintf(bt, 64, T(L"Blocos do Início · %d de 3", L"Home blocks · %d of 3", L"Bloques de Inicio · %d de 3"), (int)blocks.size());
+    drawSection(bt, rows);
+
+    rows = {
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Fechada, a ilha mostra a música, o foco ou o próximo compromisso", L"When closed, the island shows the music, the focus timer or the next appointment", L"Cerrada, la isla muestra la música, el foco o la próxima cita")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Leve um arquivo até a ilha para guardar ou converter", L"Drag a file onto the island to save or convert it", L"Lleva un archivo hasta la isla para guardarlo o convertirlo")); rtoggle(kTogIsleDrop, r, IslandReceives()); }}),
     };
-    drawSection(T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), rows);
-    } // Widgets
+    drawSection(T(L"Comportamento", L"Behavior", L"Comportamiento"), rows);
+    } // Ilha
     } // !g_lite
 
     if (pg == kPgFerr) { // FERRAMENTAS (2): OCR (também no Lite), Gravar tela e botão personalizado
@@ -5124,10 +5171,9 @@ static void OpenSettings() {
     ShowWindow(g_settingsWnd, SW_SHOW);
     SetForegroundWindow(g_settingsWnd);
 }
-static void OpenSettingsWidgets() { // pela ilha: direto na página dos ajustes dela
-    if (g_settingsWnd) SettingsGo(kPgWidgets, 0); else { g_setNav = kPgWidgets; g_setPage = 0; }
+static void OpenSettingsIsland() { // pela ilha: direto na página dela
+    if (g_settingsWnd) SettingsGo(kPgIsle, 0); else { g_setNav = kPgIsle; g_setPage = 0; }
     OpenSettings();
-    g_setScroll = 1e6f; // a ilha é o último grupo da página; o desenho limita ao fim
     InvalidateRect(g_settingsWnd, nullptr, FALSE);
 }
 
@@ -5826,7 +5872,7 @@ static void ResetSettings() {
         L"WallCalendar", L"WallCalBox", L"WallCalOpacity", L"WallCalNumbers", L"WallCalScale", L"WallCalX", L"WallCalY",
         L"ClockOn", L"ClockFont", L"ClockSize", L"ClockScale", L"ClockDocked", L"ClockX", L"ClockY", L"DockX", L"ClockApp", L"ClockChat", L"ClockOcr", L"ClockRec", L"ClockClean", L"ClockTheft", L"ClockPomo", L"ClockAgenda", L"PomoTimes", L"PomoColors",
         L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"AgendaHotkey", L"FocusHotkey", L"PlayHotkey", L"SettingsHotkey", L"ClipOn", L"ClipIgnore", L"ClipHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
-        L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop", L"IslandMonitors",
+        L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop", L"IslandMonitors", L"IslandSpeed", L"IslandTabs", L"IslandBlocks",
         L"DiskWidget", L"DiskWidgetX", L"DiskWidgetY", L"DiskLimit", L"DiskWarn", L"DiskAll", L"PerfWidget", L"PerfWidgetX", L"PerfWidgetY", L"PerfDocked", L"PerfDockX",
         L"BatWidget", L"BatWidgetX", L"BatWidgetY", L"BatDocked", L"BatDockX", L"MusicWidget", L"MusicWidgetX", L"MusicWidgetY", L"MusicDocked", L"MusicDockX", L"MusicCompact",
         L"AiWidget", L"AiEdge", L"AiPos", L"AiMonX", L"AiMonY", L"AiSize", L"AiShow", L"AiShowLeft", L"AiWarn", L"AiCrit", L"AiWeekRing", L"AiHideFull", L"AiResetNotify", L"AiResetSound"};
