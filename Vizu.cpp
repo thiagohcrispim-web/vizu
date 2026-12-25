@@ -2975,7 +2975,7 @@ static bool g_setDown, g_setClosing;
 enum { kSetOpenKey = 0x40000 };
 static void CloseSettings();
 static int g_setPage; // 0 = Configurações, 1 = Sobre o programa, 2 = Agradecimentos
-// v20: 8 páginas na barra lateral (Geral, Visualizar, Converter, Relógio e Agenda, Widgets, Ferramentas, Wall Engine, Teclado)
+// v20: 9 páginas na barra lateral (Geral, Visualizar, Converter, Relógio e Agenda, Widgets, Ilha, Ferramentas, Wall Engine, Teclado)
 enum { kPgGeral, kPgVer, kPgConv, kPgRelogio, kPgWidgets, kPgIsle, kPgFerr, kPgWall, kPgTeclado, kPgCount };
 static int g_setNav;                 // página aberta
 static bool g_navMini;               // barra lateral recolhida (só ícones)
