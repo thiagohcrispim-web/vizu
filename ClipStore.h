@@ -107,6 +107,11 @@ inline Type TypeOf(const std::wstring& text) {
     }
     return kText;
 }
+// O link secreto do Google Agenda abre a agenda inteira: vale como senha e não entra no histórico.
+inline bool SecretLink(const std::wstring& text) {
+    const std::wstring l = Lower(text);
+    return l.find(L"calendar.google.com/calendar/ical/") != std::wstring::npos && l.find(L"/private-") != std::wstring::npos;
+}
 inline ULONGLONG Hash(const void* p, size_t n) { // FNV-1a
     ULONGLONG h = 1469598103934665603ull;
     for (size_t i = 0; i < n; ++i) h = (h ^ ((const BYTE*)p)[i]) * 1099511628211ull;

@@ -347,3 +347,21 @@ arquivos: Clipboard.inc.h
 proibido: KeyLog|DIAG_|diag::
 motivo: nada do que a pessoa copia pode ir para o log nem para os relatórios, que viram issues públicas
 origem: v20.x (histórico da área de transferência)
+
+id: google-agenda-fora-do-log
+arquivos: GoogleCal.inc.h Ical.h
+proibido: KeyLog|DIAG_|diag::|WriteStr\(|OutputDebugString
+motivo: o link iCal do Google abre a agenda inteira e vale como senha. Só pode ser gravado cifrado (clip::WriteSealed), nunca no log, nos relatórios ou no registro
+origem: v20.x (Google Agenda)
+
+id: google-agenda-so-leitura
+arquivos: Clock.inc.h
+exigido: if \(a\.google\) continue;
+motivo: compromissos do Google não podem ser gravados no agenda.txt: virariam cópias editáveis e repetidas a cada gravação
+origem: v20.x (Google Agenda)
+
+id: hora-local-sem-versao-ex-direta
+arquivos: *.inc.h Vizu.cpp
+proibido: [^"\w]SystemTimeToTzSpecificLocalTimeEx\(
+motivo: o Wine (onde o CI abre o programa) não tem essa função e a janela para de desenhar. Use GcalLocalSys, que tem alternativa
+origem: v20.x (Google Agenda)

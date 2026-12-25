@@ -91,6 +91,7 @@ static void ClipRead() { // algo foi copiado
             it.text.assign((const wchar_t*)b.data(), b.size() / 2);
             it.text.resize(wcsnlen(it.text.c_str(), it.text.size()));
             it.type = clip::TypeOf(it.text); got = !clip::Trim(it.text).empty();
+            if (clip::SecretLink(it.text)) { SecureZeroMemory(&it.text[0], it.text.size() * 2); it.text.clear(); CloseClipboard(); SecureZeroMemory(b.data(), b.size()); return; }
         }
         if (!got && (shot.isPng = IsClipboardFormatAvailable(fPng) && ClipBytes(fPng, shot.raw, clip::kMaxImage))) it.type = clip::kImage;
         else if (!got && IsClipboardFormatAvailable(CF_DIB) && ClipBytes(CF_DIB, shot.raw, clip::kMaxRaw)) it.type = clip::kImage;

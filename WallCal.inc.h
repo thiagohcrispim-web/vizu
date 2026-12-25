@@ -201,7 +201,7 @@ static void WallCalRender() {
         p.Text(WallCalWeekLetter(d), D2D1::RectF(x0 + d * cw, gy, x0 + (d + 1) * cw, gy + 18 * s), 11, ui::Rgba(g_cfg.calNum, d == 0 || d == 6 ? 0.32f : 0.45f),
                DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
     std::vector<int> marks(32, 0);
-    for (auto& a : LoadAgenda()) if (a.when.wYear == first.wYear && a.when.wMonth == first.wMonth && a.when.wDay < 32) marks[a.when.wDay] = 1;
+    for (auto& a : AgendaAll(first, 31)) if (a.when.wYear == first.wYear && a.when.wMonth == first.wMonth && a.when.wDay < 32) marks[a.when.wDay] = 1;
     int off = DayOfWeek(first), n = WallCalDaysIn(first);
     D2D1_COLOR_F acc = AccentOf(th), onAcc = OnAccentOf(th);
     g_wcal.days.clear();

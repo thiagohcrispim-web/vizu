@@ -56,6 +56,12 @@ jobs:
           x86_64-w64-mingw32-g++ -O2 -std=c++20 -DUNICODE -D_UNICODE -static -municode -Ithird_party/mingw-w64-headers -o build/clip-tests.exe tests/clip_tests.cpp -lcrypt32 -lshlwapi -lole32 -luuid -lwindowscodecs
           WINEDEBUG=-all timeout 120 wine build/clip-tests.exe
 
+      # Google Agenda: link, fuso, dia inteiro, repetição, exceções e cancelados (Ical.h não usa Windows).
+      - name: Testar a leitura do iCal
+        run: |
+          g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined -o build/ical-tests tests/ical_tests.cpp
+          timeout 60 build/ical-tests
+
       # Gravar tela: relógio com pausa, áudio alinhado (silêncio do loopback), mixagem sem estouro, nome do arquivo.
       - name: Testar a gravação de tela
         run: |

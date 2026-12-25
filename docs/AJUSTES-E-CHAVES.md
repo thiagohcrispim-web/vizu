@@ -109,6 +109,9 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Teclado | Atalho da área de transferência | `ClipHotkey` | `kHkClip` |
 | Teclado | Atalho das Configurações | `SettingsHotkey` | `kHkSettings` |
 
+O link do **Google Agenda** não fica no registro: vale como senha e é guardado cifrado em
+`%LOCALAPPDATA%\DesignThumbs\google-agenda\link.dat` (a última cópia fica ao lado, em `copia.dat`).
+
 ## Mudam fora das Configurações
 
 Arrastando um widget, redimensionando a janela ou na barra de gravação.
@@ -123,7 +126,7 @@ Arrastando um widget, redimensionando a janela ou na barra de gravação.
 ## Ficam ao redefinir
 
 "Redefinir ajustes" apaga tudo o que está acima, menos `Language` e `SendReports`, e não toca nestas chaves
-nem nos arquivos da agenda, da ilha e da área de transferência. "Abrir com o Windows" segue o estilo Designer, aplicado em seguida.
+nem nos arquivos da agenda, do Google Agenda, da ilha e da área de transferência. "Abrir com o Windows" segue o estilo Designer, aplicado em seguida.
 
 - Escolhas da pessoa: `Language` `SendReports`
 - Instalação: `Edition` `VectorConverterInstalled` `TutorialRev` `LastUpdateCheck` `Theme`
