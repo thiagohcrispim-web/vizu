@@ -32,9 +32,11 @@ struct AgendaUi {
     int dur = 30, alerts = kAlert10 | kAlert5;
     int editIdx = -1;                // evento em edição (índice na lista do arquivo)
     std::wstring msg;                // erro do formulário
+    bool allOpen = false;            // todos os de dia inteiro à mostra
 };
 static AgendaUi g_ag;
-enum { kAgPrev = 1, kAgToday, kAgNext, kAgClose, kAgWeek0 = 10, kAgField0 = 20, kAgDur0 = 30, kAgAl0 = 40, kAgSave = 50, kAgDelete, kAgCancel, kAgEvent0 = 100 };
+static void AgendaRepaint() { if (g_ag.wnd) InvalidateRect(g_ag.wnd, nullptr, FALSE); }
+enum { kAgPrev = 1, kAgToday, kAgNext, kAgClose, kAgWeek0 = 10, kAgField0 = 20, kAgDur0 = 30, kAgAl0 = 40, kAgSave = 50, kAgDelete, kAgCancel, kAgMore, kAgEvent0 = 100 };
 
 static const wchar_t* MonthName(int m) {
     static const wchar_t* pt[] = {L"janeiro", L"fevereiro", L"março", L"abril", L"maio", L"junho", L"julho", L"agosto", L"setembro", L"outubro", L"novembro", L"dezembro"};
@@ -104,7 +106,8 @@ static void PaintAgenda(HWND h) {
 
     // cabeçalho
     float x = tk.sp_6 * s + tk.sp_2 * s, y = tk.sp_5 * s + tk.sp_1 * s * 0.5f; // 26, 22
-    p.Text(T(L"AGENDA", L"AGENDA", L"AGENDA"), D2D1::RectF(x, y, x + 300 * s, y + 16 * s), tk.t_section.size, th.text2, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const std::wstring gst = GcalStatus();
+    p.Text(gst.empty() ? std::wstring(L"AGENDA") : L"AGENDA · Google: " + gst, D2D1::RectF(x, y, W - 260 * s, y + 16 * s), tk.t_section.size, th.text2, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     wchar_t title[96];
     int dow = DayOfWeek(g_ag.day);
     if (i18n::Current() == 1) swprintf(title, 96, L"%ls, %ls %d", WeekName(dow, false), MonthName(g_ag.day.wMonth), g_ag.day.wDay);
@@ -125,9 +128,9 @@ static void PaintAgenda(HWND h) {
     }
     y += 64 * s;
 
-    auto items = LoadAgenda();
     // semana (segunda a domingo)
     SYSTEMTIME mon = AddDays(g_ag.day, -((dow + 6) % 7));
+    auto items = AgendaAll(mon, 7);
     float cw = (W - 2 * x - 6 * tk.sp_2 * s) / 7;
     for (int i = 0; i < 7; ++i) {
         SYSTEMTIME d = AddDays(mon, i);
@@ -147,8 +150,19 @@ static void PaintAgenda(HWND h) {
 
     // linha do tempo (à esquerda) e formulário (à direita)
     float formW = 300 * s, fx = W - formW, tlR = fx - tk.sp_4 * s + tk.sp_2 * s, top = y + 6 * s, bottom = H - tk.sp_6 * s;
-    std::vector<int> dayIdx;
-    for (int i = 0; i < (int)items.size(); ++i) if (SameDay(items[i].when, g_ag.day)) dayIdx.push_back(i);
+    std::vector<int> dayIdx, allIdx;
+    for (int i = 0; i < (int)items.size(); ++i) if (SameDay(items[i].when, g_ag.day)) (items[i].allDay ? allIdx : dayIdx).push_back(i);
+    for (size_t k = 0; k < allIdx.size() && k < (g_ag.allOpen ? 9u : 3u); ++k) { // dia inteiro: faixas acima das horas
+        const bool more = !g_ag.allOpen && k == 2 && allIdx.size() > 3;
+        wchar_t b[48]; swprintf(b, 48, T(L"Mais %d de dia inteiro", L"%d more all-day events", L"%d más de todo el día"), (int)allIdx.size() - 2);
+        D2D1_RECT_F r = D2D1::RectF(x + tk.sp_6 * s + tk.sp_4 * s, y + 2 * s, tlR, y + 26 * s);
+        const bool hv = hit(more ? (int)kAgMore : kAgEvent0 + allIdx[k], r);
+        p.Fill(r, ui::InnerRadius(tk.r_card, tk.sp_2) * s * 0.7f, hv ? hov : field);
+        p.Text(more ? b : items[allIdx[k]].title.c_str(), D2D1::RectF(r.left + 12 * s, r.top, r.right - 8 * s, r.bottom), 12.5f, more ? th.text2 : th.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        y += 28 * s;
+    }
+    const float formTop = top;
+    if (!allIdx.empty()) top = y + 8 * s;
     std::sort(dayIdx.begin(), dayIdx.end(), [&](int a, int b) { return Minutes(items[a].when) < Minutes(items[b].when); });
     int h0 = 8, h1 = 19;
     for (int i : dayIdx) { h0 = min(h0, (int)items[i].when.wHour); h1 = max(h1, (int)min(24, (int)items[i].when.wHour + (items[i].when.wMinute + items[i].dur + 59) / 60)); }
@@ -162,7 +176,7 @@ static void PaintAgenda(HWND h) {
     }
     LONGLONG nowM = Minutes(today);
     int nextIdx = -1;
-    for (int i : dayIdx) if (Minutes(items[i].when) >= nowM) { nextIdx = i; break; }
+    for (int i : dayIdx) if (!items[i].cont && Minutes(items[i].when) >= nowM) { nextIdx = i; break; }
     float ex = x + tk.sp_6 * s + tk.sp_4 * s;
     // eventos que se sobrepõem (na tela) ficam lado a lado, em colunas
     std::vector<float> ys0(items.size()), ys1(items.size());
@@ -201,7 +215,7 @@ static void PaintAgenda(HWND h) {
         if (past) { tc.a *= 0.5f; t2.a *= 0.5f; }
         wchar_t when[48];
         LONGLONG endM = Minutes(a.when) + a.dur; SYSTEMTIME e = a.when; e.wHour = (WORD)((a.when.wHour * 60 + a.when.wMinute + a.dur) / 60 % 24); e.wMinute = (WORD)((a.when.wMinute + a.dur) % 60); (void)endM;
-        swprintf(when, 48, L"%02d:%02d – %02d:%02d", a.when.wHour, a.when.wMinute, e.wHour, e.wMinute);
+        swprintf(when, 48, a.dur ? L"%02d:%02d – %02d:%02d" : L"%02d:%02d", a.when.wHour, a.when.wMinute, e.wHour, e.wMinute);
         bool tall = r.bottom - r.top > 40 * s;
         p.Text(a.title, D2D1::RectF(r.left + 12 * s, r.top + 4 * s, r.right - (r.right - r.left > 260 * s ? 112 : 8) * s, r.top + (tall ? 22 : r.bottom - r.top - 4) * s), 13, tc, next ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_SEMI_BOLD);
         if (tall) p.Text(when, D2D1::RectF(r.left + 12 * s, r.top + 22 * s, r.right - 12 * s, r.top + 38 * s), tk.t_section.size, t2);
@@ -213,7 +227,7 @@ static void PaintAgenda(HWND h) {
             if (tall) p.Text(b, D2D1::RectF(r.right - 100 * s, r.top + 4 * s, r.right - 10 * s, r.top + 22 * s), 10.5f, acc, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
     }
-    if (dayIdx.empty())
+    if (dayIdx.empty() && allIdx.empty())
         p.Text(T(L"Nenhum evento neste dia.", L"No events on this day.", L"Ningún evento este día."), D2D1::RectF(ex, top + 20 * s, tlR, top + 44 * s), tk.t_body.size, th.text2);
     if (SameDay(g_ag.day, today)) { // agora
         float yy = top + ((today.wHour - h0) * 60 + today.wMinute) / 60.0f * hourH;
@@ -223,6 +237,7 @@ static void PaintAgenda(HWND h) {
     }
 
     // formulário
+    top = formTop;
     p.Fill(D2D1::RectF(fx, top - tk.sp_1 * s * 1.5f, fx + 1 * s, bottom), 0, sep);
     float fx0 = fx + tk.sp_5 * s + tk.sp_2 * s * 0.5f, fx1 = W - tk.sp_5 * s - tk.sp_2 * s * 0.5f, fy = top + 4 * s;
     p.Text(g_ag.editIdx >= 0 ? T(L"EDITAR EVENTO", L"EDIT EVENT", L"EDITAR EVENTO") : T(L"NOVO EVENTO", L"NEW EVENT", L"NUEVO EVENTO"),
@@ -337,6 +352,7 @@ static void AgAction(int id) {
     else if (id >= kAgAl0 && id <= kAgAl0 + 2) { static const int b[3] = {kAlert10, kAlert5, kAlert0}; g_ag.alerts ^= b[id - kAgAl0]; return; }
     else if (id == kAgSave) { AgSave(); return; }
     else if (id == kAgCancel) { AgResetForm(); return; }
+    else if (id == kAgMore) { g_ag.allOpen = true; return; }
     else if (id == kAgDelete) {
         auto items = LoadAgenda();
         if (g_ag.editIdx >= 0 && g_ag.editIdx < (int)items.size()) { items.erase(items.begin() + g_ag.editIdx); SaveAgenda(items); ClockRender(); }
@@ -351,9 +367,10 @@ static void AgAction(int id) {
             swprintf(b, 16, L"%02d/%02d", a.when.wDay, a.when.wMonth); g_ag.f[1] = b;
             swprintf(b, 16, L"%02d:%02d", a.when.wHour, a.when.wMinute); g_ag.f[2] = b;
             g_ag.dur = a.dur <= 15 ? 15 : a.dur >= 60 ? 60 : 30; g_ag.alerts = a.alerts; g_ag.field = 0;
-        }
+        } else g_ag.msg = T(L"Evento do Google: só leitura.", L"Google event: read only.", L"Evento de Google: solo lectura."); // vêm depois dos seus
         return;
     }
+    g_ag.allOpen = false; // outro dia
     if (g_ag.editIdx < 0) { wchar_t b[16]; swprintf(b, 16, L"%02d/%02d", g_ag.day.wDay, g_ag.day.wMonth); g_ag.f[1] = b; }
 }
 
@@ -458,7 +475,7 @@ static void OpenAgendaWindow() {
     float s = dpix / 96.0f;
     int w = (int)(880 * s), h = min((int)(700 * s), (int)(mi.rcWork.bottom - mi.rcWork.top - 40));
     GetLocalTime(&g_ag.day);
-    g_ag.hot = 0;
+    g_ag.hot = 0; g_ag.allOpen = false;
     AgResetForm();
     g_ag.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"DesignThumbsAgenda", T(L"Agenda — Vizu", L"Agenda — Vizu", L"Agenda — Vizu"), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
                                mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2, w, h,
@@ -613,9 +630,8 @@ static void ShowReminder(const AgendaItem& a, int level) {
 static void CheckReminders() {
     static ULONGLONG lastLoad = 0;
     static std::vector<AgendaItem> cache;
-    if (GetTickCount64() - lastLoad > 10000 || lastLoad == 0) { cache = LoadAgenda(); lastLoad = GetTickCount64(); }
-    if (g_ag.wnd) cache = LoadAgenda(), lastLoad = GetTickCount64(); // a agenda pode ter acabado de mudar
     SYSTEMTIME now; GetLocalTime(&now);
+    if (GetTickCount64() - lastLoad > 10000 || lastLoad == 0 || g_ag.wnd) { cache = AgendaAll(now, 2); lastLoad = GetTickCount64(); } // aberta: a agenda pode ter acabado de mudar
     LONGLONG m = Minutes(now);
     for (size_t i = 0; i < g_remSnooze.size(); ++i)
         if (m >= g_remSnooze[i].first) { AgendaItem a = g_remSnooze[i].second; g_remSnooze.erase(g_remSnooze.begin() + i); ShowReminder(a, 5); return; }
@@ -626,10 +642,11 @@ static void CheckReminders() {
             if (!(a.alerts & bits[k])) continue;
             LONGLONG at = start - levels[k];
             if (m < at || m > at + 1) continue; // janela de 2 minutos
-            wchar_t key[160]; swprintf(key, 160, L"%lld|%d|%ls", (long long)start, levels[k], a.title.c_str());
+            auto keyOf = [&](int level) { return std::to_wstring(start) + L"|" + std::to_wstring(level) + L"|" + a.title; };
+            const std::wstring key = keyOf(levels[k]);
             if (g_remFired.count(key)) continue;
             g_remFired.insert(key);
-            for (int j = k + 1; j < 3; ++j) { wchar_t k2[160]; swprintf(k2, 160, L"%lld|%d|%ls", (long long)start, levels[j], a.title.c_str()); g_remFired.insert(k2); }
+            for (int j = k + 1; j < 3; ++j) g_remFired.insert(keyOf(levels[j]));
             ShowReminder(a, levels[k]);
             return;
         }

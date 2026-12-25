@@ -112,7 +112,7 @@ Para atualizar, o Vizu avisa sozinho quando sai versão nova. Para desinstalar, 
 ## Privacidade
 
 O Vizu não envia nada sobre você. Ele só acessa a internet para: procurar versão nova uma vez por dia (consulta o
-`latest.json` deste repositório; dá para desligar) e traduzir um texto quando você clica em PT, ES ou EN. Mais nada.
+`latest.json` deste repositório; dá para desligar) e traduzir um texto quando você clica em PT, ES ou EN. O resto só com a sua escolha:
 Se você ligar o **widget de uso de IA** (desligado por padrão), ele lê o login que o Claude Code e o Codex já guardam no
 seu PC (`.claude\.credentials.json` e `.codex\auth.json`) e consulta o uso direto na Anthropic e na OpenAI, a cada 5 minutos.
 O token vai só para o serviço dono dele e o Vizu nunca o grava. Perto de vencer, o Vizu roda `claude -p` escondido para o próprio
@@ -121,6 +121,9 @@ Claude Code renovar o login. O botão "Instalar e entrar" usa o instalador ofici
 O **histórico da área de transferência** (desligado por padrão, em Configurações › Ferramentas) guarda até 200 itens só neste PC, cifrados
 com a DPAPI do Windows. Não entra o que o programa de origem marca como privado, nem o que vem do KeePass, KeePassXC, 1Password, Bitwarden
 e dos programas que você escolher. Dá para apagar um item ou tudo.
+O **Google Agenda** (desligado até você conectar, em Configurações › Relógio e Agenda) baixa a sua agenda pelo link iCal que você colar,
+só por https e só leitura, a cada 15 minutos. O link vale como senha: ele e a última cópia ficam cifrados com a DPAPI neste PC e nunca
+entram no log, nos relatórios nem no histórico da área de transferência. Desconectar apaga os dois.
 A política de privacidade do GitHub se aplica à consulta de atualização:
 https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 

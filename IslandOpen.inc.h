@@ -40,7 +40,8 @@ static void IslandRead(bool opening) {
     IslandData& d = g_isd;
     const ULONGLONG t = GetTickCount64();
     if (opening || t - d.itemsAt > 10000) {
-        d.items = LoadAgenda(); d.itemsAt = t;
+        SYSTEMTIME n; GetLocalTime(&n);
+        d.items = AgendaAll(AddDays(n, -7), 15); d.itemsAt = t;
         std::sort(d.items.begin(), d.items.end(), [](const AgendaItem& a, const AgendaItem& b) { return Minutes(a.when) < Minutes(b.when); });
     }
     if (opening || t - d.diskAt > 30000) { d.disk = clean::SystemDisk(); d.diskAt = t; }
@@ -193,7 +194,7 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
         d.text(date, x + 14 * s, y + 64 * s, w0 - 20 * s, 16, 12, c.text2);
         // agenda: o próximo de hoje
         const AgendaItem* ev = nullptr; LONGLONG m = 0;
-        for (const AgendaItem* a : IslandDay(now)) if ((m = Minutes(a->when) - Minutes(now)) >= 0) { ev = a; break; }
+        for (const AgendaItem* a : IslandDay(now)) if (!a->allDay && !a->cont && (m = Minutes(a->when) - Minutes(now)) >= 0) { ev = a; break; }
         float x1 = x + w0 + g;
         r = D2D1::RectF(x1, y, x1 + w1, y + 92 * s);
         d.card(r, 16 * s, d.hit(kIhToAgenda, r)); d.ring(kIhToAgenda, r, 16 * s);
@@ -276,9 +277,9 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
                 d.text(b, x + 14 * s, yy, w - 28 * s, 40, 13, c.text2);
                 break;
             }
-            d.text(IslandHM(ev[i]->when), x + 14 * s, yy, 52 * s, 40, 14, c.text, true);
+            d.text(ev[i]->allDay ? T(L"Dia", L"Day", L"Día") : IslandHM(ev[i]->when), x + 14 * s, yy, 52 * s, 40, 14, c.text, true);
             d.text(ev[i]->title, x + 76 * s, yy, w - 170 * s, 40, 14, c.text);
-            d.text(IslandDur(ev[i]->dur), R - 84 * s, yy, 70 * s, 40, 12, c.text2, false, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            if (ev[i]->dur && !ev[i]->allDay) d.text(IslandDur(ev[i]->dur), R - 84 * s, yy, 70 * s, 40, 12, c.text2, false, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
         yy = y + (68 + n * 40) * s;
         std::wstring mn = MonthName(day.wMonth); CharUpperBuffW(&mn[0], 1);

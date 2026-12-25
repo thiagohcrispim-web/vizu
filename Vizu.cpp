@@ -2869,6 +2869,7 @@ static bool AutostartEnabled();
 #include "OcrUi.inc.h"
 #include "Media.inc.h"  // motor do widget de música (fase 1: ainda sem interface)
 #include "RecordUi.inc.h"
+#include "GoogleCal.inc.h" // Google Agenda só leitura (iCal)
 #include "Agenda.inc.h"
 #include "WallCal.inc.h"
 #include "Tutorial.inc.h"
@@ -2908,7 +2909,8 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes, // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
        kHkAgenda, kHkFocus, kHkPlay, kHkSettings, kHkClip, kHkRest0, kHkRestLast = kHkRest0 + 7, // atalhos novos e o botão de restaurar de cada linha
        kWSel0, kWSelLast = kWSel0 + 4, kWAdd0, kWAddLast = kWAdd0 + 4, // página Widgets: escolher um ligado e adicionar um desligado
-       kTogClip, kClipOpen, kClipApps }; // Ferramentas: histórico da área de transferência
+       kTogClip, kClipOpen, kClipApps, // Ferramentas: histórico da área de transferência
+       kGcLink, kGcNow, kGcOff }; // Relógio e Agenda: Google Agenda
 static const UINT kNeonPresets[6] = {0xFF6633, 0xFF2D95, 0x00E5FF, 0xB6FF3B, 0xA855F7, 0xFFD400};
 
 
@@ -2916,8 +2918,8 @@ static std::vector<std::wstring> FolderList();
 static std::wstring FolderListPath(bool create);
 static void CheckForUpdates(bool manual);
 
-static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Histórico da área de transferência (desligado por padrão): se você ligar, até 200 itens ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, só para o seu usuário do Windows. Não entra o que o programa de origem marca como privado, nem o que vem de KeePass, KeePassXC, 1Password, Bitwarden e dos programas que você escolher. Dá para apagar um item ou tudo.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
-static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Clipboard history (off by default): if you turn it on, up to 200 items are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, for your Windows user only. Content flagged as private by the source program is skipped, and so is anything from KeePass, KeePassXC, 1Password, Bitwarden and programs you choose. You can delete one item or everything.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
+static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Histórico da área de transferência (desligado por padrão): se você ligar, até 200 itens ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, só para o seu usuário do Windows. Não entra o que o programa de origem marca como privado, nem o que vem de KeePass, KeePassXC, 1Password, Bitwarden e dos programas que você escolher. Dá para apagar um item ou tudo.\n• Google Agenda (só se você conectar): o Vizu baixa a sua agenda do Google pelo link iCal que você colar, por https, a cada 15 minutos. O link e a última cópia ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\google-agenda. Só leitura: nada é enviado nem mudado no Google. O link nunca entra no log, nos relatórios nem no histórico da área de transferência. Desconectar apaga os dois.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
+static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Clipboard history (off by default): if you turn it on, up to 200 items are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, for your Windows user only. Content flagged as private by the source program is skipped, and so is anything from KeePass, KeePassXC, 1Password, Bitwarden and programs you choose. You can delete one item or everything.\n• Google Calendar (only if you connect it): Vizu downloads your Google calendar through the iCal link you paste, over https, every 15 minutes. The link and the last copy are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\google-agenda. Read only: nothing is sent to or changed in Google. The link never goes into the log, the reports or the clipboard history. Disconnecting deletes both.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
 
 static const wchar_t* kAbout =
     L"O Vizu ensina o Explorer a entender arquivos de design e fotografia: miniaturas e painel de visualização (Alt+P) "
@@ -3167,7 +3169,7 @@ static int g_chatEditResult;
 static std::wstring g_chatEditText;
 static LRESULT CALLBACK ChatEditProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL)) {
-        if (LOWORD(wp) == IDOK) { wchar_t b[2048] = {}; GetDlgItemTextW(h, 100, b, 2048); g_chatEditText = b; }
+        if (LOWORD(wp) == IDOK) { wchar_t b[2048] = {}; GetDlgItemTextW(h, 100, b, 2048); g_chatEditText = b; SecureZeroMemory(b, sizeof(b)); }
         g_chatEditResult = LOWORD(wp); DestroyWindow(h); return 0;
     }
     if (msg == WM_CLOSE) { g_chatEditResult = IDCANCEL; DestroyWindow(h); return 0; }
@@ -3182,7 +3184,7 @@ static std::wstring NormalizeChatTarget(std::wstring v) {
     return v;
 }
 // Caixinha com um campo de texto. true = salvou (o texto novo fica em g_chatEditText).
-static bool AskText(HWND owner, const wchar_t* title, const wchar_t* label, const wchar_t* hintText, const wchar_t* text) {
+static bool AskText(HWND owner, const wchar_t* title, const wchar_t* label, const wchar_t* hintText, const wchar_t* text, bool secret = false) {
     static bool reg = false;
     if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = ChatEditProc; wc.hInstance = g_inst; wc.lpszClassName = L"VizuChatEdit"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
                 wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hIcon = LoadIcon(g_inst, MAKEINTRESOURCE(1)); RegisterClassW(&wc); reg = true; }
@@ -3199,7 +3201,7 @@ static bool AskText(HWND owner, const wchar_t* title, const wchar_t* label, cons
     HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
     HWND lab = CreateWindowExW(0, L"STATIC", label,
                                WS_CHILD | WS_VISIBLE, S(16), S(14), S(428), S(20), d, nullptr, g_inst, nullptr);
-    HWND ed = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, S(16), S(40), S(428), S(26), d, (HMENU)100, g_inst, nullptr);
+    HWND ed = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (secret ? ES_PASSWORD : 0), S(16), S(40), S(428), S(26), d, (HMENU)100, g_inst, nullptr);
     HWND hint = CreateWindowExW(0, L"STATIC", hintText,
                                 WS_CHILD | WS_VISIBLE, S(16), S(72), S(428), S(20), d, nullptr, g_inst, nullptr);
     HWND ok = CreateWindowExW(0, L"BUTTON", T(L"Salvar", L"Save", L"Guardar"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, S(248), S(106), S(96), S(30), d, (HMENU)IDOK, g_inst, nullptr);
@@ -3225,6 +3227,23 @@ static void EditChatButton(HWND owner) {
     if (!AskText(owner, T(L"Editar botão", L"Edit button", L"Editar botón"), T(L"Site (ou programa) que o botão do relógio abre:", L"Site (or program) the clock button opens:", L"Sitio (o programa) que abre el botón del reloj:"),
                  T(L"Em branco volta para o ChatGPT.", L"Leave blank to go back to ChatGPT.", L"En blanco vuelve a ChatGPT."), g_clock.app.c_str())) return;
     g_clock.app = NormalizeChatTarget(g_chatEditText); ClockSave(); ClockRender();
+}
+// Link iCal do Google Agenda: aparece coberto, como senha, e nunca é mostrado de volta.
+static void EditGoogleLink(HWND owner) {
+    const wchar_t* name = T(L"Google Agenda", L"Google Calendar", L"Google Calendar");
+    if (!AskText(owner, name, T(L"Cole o endereço secreto no formato iCal (https://…/basic.ics):", L"Paste the secret address in iCal format (https://…/basic.ics):", L"Pega la dirección secreta en formato iCal (https://…/basic.ics):"),
+                 T(L"No Google Agenda: Configurações › sua agenda › Integrar agenda.", L"In Google Calendar: Settings › your calendar › Integrate calendar.", L"En Google Calendar: Configuración › tu calendario › Integrar calendario."), L"", true)) return;
+    std::string link;
+    for (wchar_t c : g_chatEditText) link += c < 128 ? (char)c : '\x7F'; // fora do ASCII não faz parte de um link: o LinkPath recusa
+    const std::string path = ical::LinkPath(link);
+    if (!g_chatEditText.empty()) SecureZeroMemory(&g_chatEditText[0], g_chatEditText.size() * sizeof(wchar_t));
+    if (!link.empty()) SecureZeroMemory(&link[0], link.size());
+    g_chatEditText.clear();
+    if (path.empty())
+        MessageBoxW(owner, T(L"Este não é o endereço iCal do Google Agenda.\n\nEle começa com https://calendar.google.com/calendar/ical/ e termina com .ics.", L"This isn't a Google Calendar iCal address.\n\nIt starts with https://calendar.google.com/calendar/ical/ and ends with .ics.",
+                             L"Esta no es la dirección iCal de Google Calendar.\n\nEmpieza con https://calendar.google.com/calendar/ical/ y termina con .ics."), name, MB_ICONINFORMATION);
+    else if (!GcalConnect(path))
+        MessageBoxW(owner, T(L"Não foi possível guardar o link cifrado neste PC. Nada foi salvo.", L"Couldn't store the encrypted link on this PC. Nothing was saved.", L"No se pudo guardar el enlace cifrado en este PC. No se guardó nada."), name, MB_ICONWARNING);
 }
 // Programas que a pessoa não quer no histórico, além dos quatro que ficam sempre de fora.
 static void EditClipApps(HWND owner) {
@@ -3380,6 +3399,9 @@ static void SettingsActionImpl(int id) {
     case kTogClip: WriteDword(L"ClipOn", !ClipOn()); ClipSync(); ClipRepaint(); return;
     case kClipOpen: OpenClipWindow(); return;
     case kClipApps: EditClipApps(g_settingsWnd); return;
+    case kGcLink: EditGoogleLink(g_settingsWnd); return;
+    case kGcNow: GcalRefresh(); return;
+    case kGcOff: GcalForget(); return;
     case kTogRecBtn: g_clock.recBtn = !g_clock.recBtn; WriteDword(L"ClockRec", g_clock.recBtn); ClockSync(); return;
     case kRecOpen: OpenRecordBar(); return;
     case kAdv0: case kAdv1: case kAdv2: case kAdv3: case kAdv4: case kAdv5: g_advOpen[id - kAdv0] = !g_advOpen[id - kAdv0]; return;
@@ -3487,7 +3509,7 @@ static void SettingsActionImpl(int id) {
         return;
     case kTheftOn: if (g_clock.theft) ToggleTheft(); g_clock.theftOn = !g_clock.theftOn; WriteDword(L"ClockTheft", g_clock.theftOn); ClockSync(); break;
     case kFocoOn: if (g_clock.phase) PomoStop(); g_clock.pomoOn = !g_clock.pomoOn; WriteDword(L"ClockPomo", g_clock.pomoOn); ClockSync(); break;
-    case kAgendaOn: g_clock.agendaOn = !g_clock.agendaOn; WriteDword(L"ClockAgenda", g_clock.agendaOn); ClockRender(); break;
+    case kAgendaOn: g_clock.agendaOn = !g_clock.agendaOn; WriteDword(L"ClockAgenda", g_clock.agendaOn); ClockRender(); if (g_clock.agendaOn) GcalNow(); break;
     case kTheme0: case kTheme1: case kTheme2: case kTheme3: case kTheme4:
         g_cfg.themeMode = id == kTheme4 ? ui::kThemeClassic : id - kTheme0; SaveConfig(); ApplyTheme();
         if (g_settingsWnd) ui::EnableGlass(g_settingsWnd, g_theme.dark);
@@ -3584,7 +3606,7 @@ static bool SilentAction(int id) {
     if ((id >= kHkRest0 && id <= kHkRestLast) || (id >= kWSel0 && id <= kWSelLast) || GlobalKeyIndex(id) >= 0) return true; // restaurar tem o próprio aviso
     switch (id) {
     case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kBtnReset: case kResetYes: case kNavBack: case kNavFwd: case kBtnMax: case kLinkAbout: case kLinkThanks: case kLinkTerms:
-    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kClipOpen: case kClipApps: case kBtnFolder: case kBtnFolders:
+    case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kClipOpen: case kClipApps: case kGcLink: case kGcNow: case kGcOff: case kBtnFolder: case kBtnFolders:
     case kBtnQuit: case kInspect: case kChatEdit: case kOcrLang: case kAiPreview: case kTheftHist: case kBtnUpdate: case kBtnLiteUpgrade: case kSte:
     case kPrimao: case kAiInstall: case kUiFont: case kClockFont: case kWcFont: case kWcCol0: case kWcCol1: case kWcCol2: case kCalBox: case kCalNum:
     case kNeonRgb: case kRainColorCustom: case kRainCustomChars: case kRingReset: case kAiRecenter: case kNeon0: case kNeon1: case kNeon2:
@@ -3657,6 +3679,7 @@ static std::vector<SIdx> SearchIndex() {
         {kPgConv, T(L"Qualidade do JPG e do WEBP", L"JPG and WEBP quality", L"Calidad de JPG y WEBP"), T(L"Conversão rápida", L"Quick conversion", L"Conversión rápida")},
         {kPgRelogio, T(L"Mini-relógio", L"Mini clock", L"Mini reloj"), nullptr},
         {kPgRelogio, T(L"Agenda", L"Agenda", L"Agenda"), nullptr},
+        {kPgRelogio, T(L"Google Agenda", L"Google Calendar", L"Google Calendar"), T(L"Agenda", L"Agenda", L"Agenda")},
         {kPgRelogio, T(L"Foco (Pomodoro)", L"Focus (Pomodoro)", L"Foco (Pomodoro)"), nullptr},
         {kPgWidgets, T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior"), nullptr},
         {kPgWidgets, T(L"Formato da ilha", L"Island shape", L"Forma de la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
@@ -4218,6 +4241,15 @@ static void PaintSettings(HWND h) {
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Mini-relógio flutuante", L"Enable floating mini clock", L"Activar mini reloj flotante"), T(L"Mostra hora e data no fundo do Windows", L"Shows time and date on the Windows desktop", L"Muestra hora y fecha en el escritorio de Windows")); rtoggle(kClockOn, r, g_clock.time); }},
         {RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Ativar Agenda", L"Enable Agenda", L"Activar Agenda"), T(L"Mostra seus próximos compromissos", L"Shows your upcoming appointments", L"Muestra tus próximos compromisos")); rtoggle(kAgendaOn, r, g_clock.agendaOn); }},
     };
+    const std::wstring gcSt = g_clock.agendaOn && !g_lite ? GcalStatus() : L"";
+    if (g_clock.agendaOn && !g_lite)
+        rows.push_back({RH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Google Agenda", L"Google Calendar", L"Google Calendar"),
+            T(L"Mostra os compromissos do Google, só leitura, com aviso 10 e 5 minutos antes. O link vale como senha: fica cifrado neste PC.", L"Shows your Google events, read only, with reminders 10 and 5 minutes before. The link works like a password: it stays encrypted on this PC.", L"Muestra tus eventos de Google, solo lectura, con aviso 10 y 5 minutos antes. El enlace vale como contraseña: queda cifrado en este PC."));
+            rpill(r, kGcLink, gcSt.empty() ? T(L"Conectar", L"Connect", L"Conectar") : T(L"Trocar link", L"Change link", L"Cambiar enlace"), 90 * s); }});
+    if (!gcSt.empty()) {
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, gcSt.c_str(), T(L"Atualiza sozinho a cada 15 minutos. O Google pode levar algumas horas para pôr uma mudança neste link.", L"Updates by itself every 15 minutes. Google may take a few hours to put a change in this link.", L"Se actualiza solo cada 15 minutos. Google puede tardar unas horas en poner un cambio en este enlace.")); rpill(r, kGcNow, T(L"Atualizar", L"Update", L"Actualizar"), 90 * s); }});
+        rows.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Desconectar do Google", L"Disconnect from Google", L"Desconectar de Google"), T(L"Apaga o link e a cópia deste PC. Nada muda no Google.", L"Deletes the link and the copy from this PC. Nothing changes in Google.", L"Borra el enlace y la copia de este PC. Nada cambia en Google.")); rpill(r, kGcOff, T(L"Desconectar", L"Disconnect", L"Desconectar"), 90 * s); }});
+    }
     {
         std::vector<SRow> adv;
         adv.push_back({SH, 1, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho do relógio", L"Clock size", L"Tamaño del reloj"), nullptr); rseg(r, 200 * s, {L"100%", L"90%", L"70%"}, g_clock.scalePct == 90 ? 1 : g_clock.scalePct == 70 ? 2 : 0, kClk100); }});
@@ -5648,14 +5680,15 @@ static int Uninstall(bool silent, bool ask) {
         RemoveDirectoryW(data.c_str()); // só some se estiver vazia
     }
     // Configurações (tema, fontes, relógio, agenda, widgets): só saem se o usuário pedir; na remoção silenciosa ficam.
-    if (!silent && MessageBoxW(nullptr, T(L"Apagar também as suas configurações do Vizu (tema, fontes, relógio, agenda e widgets) e o histórico da área de transferência?\n\nSe for instalar o Vizu de novo e quiser manter tudo como está, escolha Não.",
-                                          L"Also delete your Vizu settings (theme, fonts, clock, agenda and widgets) and the clipboard history?\n\nIf you plan to reinstall Vizu and keep everything as it is, choose No.",
-                                          L"¿Borrar también tu configuración de Vizu (tema, fuentes, reloj, agenda y widgets) y el historial del portapapeles?\n\nSi vas a instalar Vizu de nuevo y quieres conservar todo, elige No."),
+    if (!silent && MessageBoxW(nullptr, T(L"Apagar também as suas configurações do Vizu (tema, fontes, relógio, agenda e widgets), o histórico da área de transferência e o link do Google Agenda?\n\nSe for instalar o Vizu de novo e quiser manter tudo como está, escolha Não.",
+                                          L"Also delete your Vizu settings (theme, fonts, clock, agenda and widgets), the clipboard history and the Google Calendar link?\n\nIf you plan to reinstall Vizu and keep everything as it is, choose No.",
+                                          L"¿Borrar también tu configuración de Vizu (tema, fuentes, reloj, agenda y widgets), el historial del portapapeles y el enlace de Google Calendar?\n\nSi vas a instalar Vizu de nuevo y quieres conservar todo, elige No."),
                                 L"Vizu", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
         RegDeleteTreeW(HKEY_CURRENT_USER, kCfgKey);
         clip::Store s(DataPath(L"area-de-transferencia"));
         s.Load(); s.Clear(); s.Save(); s.Load(); // o segundo Load apaga imagens que sobraram fora da lista
         RemoveDirectoryW(DataPath(L"area-de-transferencia").c_str());
+        DeleteFileW(GcalLinkFile().c_str()); DeleteFileW(GcalCopyFile().c_str()); RemoveDirectoryW(GcalDir().c_str());
     }
     if (!silent) MessageBoxW(nullptr, T(L"Vizu removido.", L"Vizu removed.", L"Vizu eliminado."), L"Vizu", MB_ICONINFORMATION);
     return 0;
@@ -5923,6 +5956,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     if (wasReset) SetToast(T(L"Ajustes redefinidos", L"Settings reset", L"Ajustes restablecidos"));
     WidgetsStart();
     ClipSync(); // histórico da área de transferência, se estiver ligado
+    GcalStart(); // Google Agenda, se houver link
     if (openClean) OpenCleanWindow();
     SetTimer(g_wnd, kUpdateTimer, 60 * 1000, nullptr); // primeira verificação um minuto depois de iniciar
     // "/ring a b c" abre o menu circular para esses arquivos; "/resize", "/pages" e "/crop" abrem as ferramentas

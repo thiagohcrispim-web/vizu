@@ -67,7 +67,9 @@ static ULONGLONG ClockLeft() {
 // linhas antigas sem d/a valem 30 min com avisos de 10 e 5 min).
 
 enum { kAlert10 = 1, kAlert5 = 2, kAlert0 = 4 };
-struct AgendaItem { SYSTEMTIME when; std::wstring title; int dur = 30; int alerts = kAlert10 | kAlert5; };
+struct AgendaItem { SYSTEMTIME when; std::wstring title; int dur = 30; int alerts = kAlert10 | kAlert5;
+                    bool google = false, allDay = false, cont = false; }; // do Google (só leitura), dia inteiro, continuação do dia anterior
+static std::vector<AgendaItem> AgendaAll(SYSTEMTIME from, int days); // os seus e os do Google (GoogleCal.inc.h)
 static std::vector<AgendaItem> LoadAgenda() {
     std::vector<AgendaItem> r;
     FILE* f = _wfopen(DataPath(L"agenda.txt").c_str(), L"rt, ccs=UTF-8");
@@ -103,6 +105,7 @@ static bool SaveAgenda(const std::vector<AgendaItem>& v) {
     FILE* f = _wfopen(temp.c_str(), L"wt, ccs=UTF-8");
     if (!f) return false;
     for (auto& a : v) {
+        if (a.google) continue; // os do Google nunca são gravados aqui
         std::wstring al;
         if (a.alerts & kAlert10) al += L"10";
         if (a.alerts & kAlert5) al += std::wstring(al.empty() ? L"" : L",") + L"5";
@@ -118,8 +121,9 @@ static bool AgendaNext(AgendaItem* next, LONGLONG* mins) { // evento que começa
     SYSTEMTIME now; GetLocalTime(&now);
     LONGLONG m = Minutes(now), best = LLONG_MAX;
     static std::vector<AgendaItem> cache; static ULONGLONG at = 0; // relê o arquivo no máximo a cada 10 s
-    if (!at || GetTickCount64() - at > 10000) { cache = LoadAgenda(); at = GetTickCount64(); }
+    if (!at || GetTickCount64() - at > 10000) { cache = AgendaAll(now, 2); at = GetTickCount64(); }
     for (auto& a : cache) {
+        if (a.allDay || a.cont) continue;
         LONGLONG d = Minutes(a.when) - m;
         if (d >= 0 && d <= 60 && d < best) { best = d; *next = a; }
     }

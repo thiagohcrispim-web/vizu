@@ -35,6 +35,7 @@ static void Privacy() {
     Check(clip::SourceOk(true, L"notepad.exe", L"explorer.exe", L"") && clip::SourceOk(false, L"", L"notepad.exe", L""), "origem comum entra");
     Check(!clip::SourceOk(true, L"KeePassXC.exe", L"chrome.exe", L"") && !clip::SourceOk(true, L"x.exe", L"KeePass.exe", L"") && !clip::SourceOk(false, L"", L"Bitwarden.exe", L""), "gerenciador como dono ou na frente não entra");
     Check(!clip::SourceOk(true, L"", L"notepad.exe", L"") && !clip::SourceOk(false, L"", L"", L""), "origem desconhecida não entra");
+    Check(clip::SecretLink(L"veja https://calendar.google.com/calendar/ical/eu%40gmail.com/private-0a1b/basic.ics") && !clip::SecretLink(L"https://calendar.google.com/calendar/u/0/r"), "link secreto do Google Agenda não entra");
 }
 static void Types() {
     using namespace clip;
