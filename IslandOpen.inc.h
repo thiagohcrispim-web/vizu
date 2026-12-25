@@ -13,7 +13,7 @@ static const char* const kIsIcon[kIgCount] = {
     "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z",
     "M21 12a9 9 0 1 1-4.5-7.8M12 8l1.2 2.8L16 12l-2.8 1.2L12 16l-1.2-2.8L8 12l2.8-1.2z"};
 
-static bool IslandHover() { return ReadDword(L"IslandOpen", 0) == 1; } // abre ao passar o cursor (0 = ao clicar)
+static bool IslandHover() { return ReadDword(L"IslandOpen", 1) != 0; } // abre ao passar o cursor (0 = ao clicar)
 
 // Curva de Bézier de animação (como a cubic-bezier do CSS): t em 0..1.
 static float IsBezier(float x1, float y1, float x2, float y2, float t) {
@@ -74,6 +74,10 @@ static std::wstring IslandDur(int m) {
 static std::wstring IslandHM(const SYSTEMTIME& t) { wchar_t b[16]; swprintf(b, 16, L"%02d:%02d", t.wHour, t.wMinute); return b; }
 
 static bool IslandAiEmpty() { return g_isd.ai[0].w5h.pct < 0 && g_isd.ai[1].w5h.pct < 0; }
+static float IslandPanelW(int tab) { // largura da ilha aberta em cada aba, em px a 100 %
+    static const float w[kIgCount] = {640, 520, 580, 640, 600};
+    return w[tab];
+}
 static float IslandFilesH(); // IslandFiles.inc.h
 static float IslandPanelH(int tab, bool music) { // altura do conteúdo, em px a 100 %
     switch (tab) {
@@ -108,10 +112,6 @@ struct IsDraw {
         g_is.hits.push_back({r, id});
         return g_is.an.Get(1000 + id, g_is.hot == id ? 1.0f : 0.0f, 140);
     }
-    void ring(int id, const D2D1_RECT_F& r, float rad, float off = 2) { // foco do teclado
-        if (!live || g_is.focus != id) return;
-        off *= s; p.Stroke(D2D1::RectF(r.left - off, r.top - off, r.right + off, r.bottom + off), rad + off, k(c.acc), 2 * s);
-    }
     void card(const D2D1_RECT_F& r, float rad, float hot = 0) {
         p.Fill(r, rad, k(ui::Mix(c.card, c.card2, hot)));
         if (c.light) p.Stroke(r, rad, k(c.line), 1 * s);
@@ -135,7 +135,6 @@ struct IsDraw {
         p.Fill(r, 10 * s, k(ui::Mix(c.card2, on, hv)));
         if (ic) icon(ic, x + 14 * s, y + 9 * s, 14, c.text, 2);
         text(t, x + (14 + (ic ? 21 : 0)) * s, y, w - (28 + (ic ? 21 : 0)) * s + 2 * s, 32, 13, c.text, true);
-        if (id) ring(id, r, 10 * s);
         a = keep;
         return w;
     }
@@ -197,7 +196,7 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
         for (const AgendaItem* a : IslandDay(now)) if (!a->allDay && !a->cont && (m = Minutes(a->when) - Minutes(now)) >= 0) { ev = a; break; }
         float x1 = x + w0 + g;
         r = D2D1::RectF(x1, y, x1 + w1, y + 92 * s);
-        d.card(r, 16 * s, d.hit(kIhToAgenda, r)); d.ring(kIhToAgenda, r, 16 * s);
+        d.card(r, 16 * s, d.hit(kIhToAgenda, r));
         wchar_t b[64];
         std::wstring top = T(L"Agenda", L"Agenda", L"Agenda");
         if (ev && m == 0) top = T(L"Agora", L"Now", L"Ahora");
@@ -209,7 +208,7 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
         // música
         float x2 = x1 + w1 + g;
         r = D2D1::RectF(x2, y, R, y + 92 * s);
-        d.card(r, 16 * s, d.hit(kIhToMusic, r)); d.ring(kIhToMusic, r, 16 * s);
+        d.card(r, 16 * s, d.hit(kIhToMusic, r));
         d.text(!pl ? T(L"Música", L"Music", L"Música") : pl->playing() ? T(L"Tocando", L"Playing", L"Sonando") : T(L"Pausada", L"Paused", L"En pausa"), x2 + 14 * s, y + 12 * s, w1 - 28 * s, 16, 12, c.text2);
         float tx = x2 + 14 * s;
         if (pl) { MusicCover(p, *pl, d.box(tx, y + 42 * s, 38, 38), 8.4f * s, d.k(hole), d.k(c.text), d.a); tx += 50 * s; }
@@ -248,7 +247,6 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
             float hv = ok ? d.hit(kIhPrev + i, r) : 0;
             if (i == 1) p.Fill(r, 20 * s, d.k(c.text, 1 - 0.12f * hv)); else if (hv > 0) p.Fill(r, 20 * s, d.k(c.card2, hv));
             MusicGlyph(p, i == 0 ? 0 : i == 2 ? 3 : pl->playing() ? 2 : 1, (r.left + r.right) / 2, (r.top + r.bottom) / 2, 15 * s, i == 1 ? d.k(c.bg) : d.k(c.text, ok ? 1 : 0.42f));
-            if (ok) d.ring(kIhPrev + i, r, 20 * s);
         }
     } else if (tab == kIgAgenda) {
         const float g = 4 * s, dw = (w - 6 * g) / 7;
@@ -262,7 +260,6 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
             d.text(DayShort(DayOfWeek(t)), r.left, y + 6 * s, dw, 16, 12, c.text2, false, DWRITE_TEXT_ALIGNMENT_CENTER);
             d.text(std::to_wstring(t.wDay), r.left, y + 22 * s, dw, 19, 15, c.text, true, DWRITE_TEXT_ALIGNMENT_CENTER);
             if (!IslandDay(t).empty()) { float cx = (r.left + r.right) / 2 + 15 * s; p.Fill(d.box(cx, y + 26 * s, 4, 4), 2 * s, d.k(c.text2)); }
-            d.ring(kIhDay0 + i, r, 13 * s);
         }
         const SYSTEMTIME day = IslandWeekDay(g_is.day);
         const auto ev = IslandDay(day);
@@ -314,7 +311,7 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
             if (ok) swprintf(b, 96, L"%.0f%%", left ? max(0.0, 100 - u5) : u5); else wcscpy(b, L"—");
             d.text(b, cx + 14 * s, y + 16 * s, 76 * s, 76, 17, ok ? c.text : c.text2, true, DWRITE_TEXT_ALIGNMENT_CENTER);
             d.text(a.name, tx, y + 10 * s, tw, 20, 14, c.text, true);
-            if (!ok) { p.Paragraph(click ? sign : std::wstring(AiStateText(a.state, i)), tx, y + 34 * s, tw, 12, d.k(click ? c.text : c.text2)); if (click) d.ring(kIhSign, r, 16 * s); continue; }
+            if (!ok) { p.Paragraph(click ? sign : std::wstring(AiStateText(a.state, i)), tx, y + 34 * s, tw, 12, d.k(click ? c.text : c.text2)); continue; }
             d.text(left ? T(L"Limite de 5 h · restante", L"5-hour limit · left", L"Límite de 5 h · restante") : T(L"Limite de 5 h · usado", L"5-hour limit · used", L"Límite de 5 h · usado"), tx, y + 31 * s, tw, 16, 12, c.text2);
             std::wstring back = AiResetText(a.w5h.resetMs);
             if (!back.empty()) CharUpperBuffW(&back[0], 1);

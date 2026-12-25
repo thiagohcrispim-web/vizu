@@ -365,3 +365,15 @@ arquivos: *.inc.h Vizu.cpp
 proibido: [^"\w]SystemTimeToTzSpecificLocalTimeEx\(
 motivo: o Wine (onde o CI abre o programa) não tem essa função e a janela para de desenhar. Use GcalLocalSys, que tem alternativa
 origem: v20.x (Google Agenda)
+
+id: ilha-nunca-rouba-foco
+arquivos: Island.inc.h
+proibido: SetForegroundWindow|SetActiveWindow|SetFocus\(|BringWindowToTop
+motivo: clicar na ilha trazia a janela dela para a frente e tirava o teclado de quem estava digitando em outro programa. Clique fora fecha pelo tempo 6 e o menu pelo tempo 8, sem o foco
+origem: ilha, base nova (dezembro de 2026)
+
+id: ilha-sombra-nao-se-esconde
+arquivos: Island.inc.h
+exigido: WidgetPresent\(tmp, clear,
+motivo: esconder a sombra com a pílula e mostrar de novo a deixava por cima da ilha, que sumia ao receber um arquivo. Escondida, a sombra recebe um desenho vazio
+origem: ilha, base nova (dezembro de 2026)

@@ -2903,7 +2903,7 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        // WallEngine (v19.8): WallClock e Calendário no fundo
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
-       kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, // ilha no topo
+       kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, kIsleMon0, kIsleMon1, kIsleMon2, kIsleMon3, // ilha no topo
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63,
        kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes, // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
@@ -3128,7 +3128,7 @@ static void ApplyPreset(int pr) {
         WriteDword(L"OcrOn", 1); WriteDword(L"ClockOcr", full); WriteDword(L"ClockChat", full); WriteDword(L"ClockRec", full);
         WriteDword(L"CleanRecycle", 0); // Lixeira fora da análise nos dois presets
         for (int k : {kWDisk, kWPerf, kWAi, kWBat, kWMusic}) if (WidgetOn(k)) { WriteDword(WKey(k), 0); WidgetEnable(k, false); }
-        if (IslandOn()) { WriteDword(L"Island", 0); IslandEnable(false); }
+        if (IslandOn()) { WriteDword(L"Island", 0); IslandSync(); }
         if (!g_lite && g_clock.time != full) { if (!full && g_clock.docked) ClockDock(false); ClockEnable(full); }
         RegisterGlobalHotkeys();
         ClockRender();
@@ -3313,7 +3313,7 @@ static void SliderPut(int id, int v) { // grava nas mesmas chaves de antes e apl
     case kWcSizeMinus: g_cfg.wcSize = v; SaveConfig(); WallApply(); return;
     case kCalOpMinus: g_cfg.calOpacity = v; SaveConfig(); WallCalRender(); return;
     case kEyeSizeMinus: g_cfg.eyeSize = v; SaveConfig(); WallApply(); return;
-    case kIsleSizeMinus: WriteDword(L"IslandSize", (DWORD)v); IslandRender(true); NotchRender(); return;
+    case kIsleSizeMinus: WriteDword(L"IslandSize", (DWORD)v); IslandEach([] { if (IslandPill()) IslandPeek(2500); else IslandRender(true); }); NotchRender(); return;
     case kRainOpacityMinus: g_cfg.rainOpacity = v; break;
     case kRainCycleMinus: g_cfg.rainCycleMs = v * 1000; break;
     case kRainHeadMinus: g_cfg.rainHeadRatio = v; break;
@@ -3479,11 +3479,12 @@ static void SettingsActionImpl(int id) {
     case kTogCleanBin: WriteDword(L"CleanRecycle", !ReadDword(L"CleanRecycle", 1)); return;
     case kTogDiskW: WriteDword(L"DiskWidget", !WidgetOn(kWDisk)); WidgetEnable(kWDisk, WidgetOn(kWDisk)); return;
     case kTogPerfW: WriteDword(L"PerfWidget", !WidgetOn(kWPerf)); WidgetEnable(kWPerf, WidgetOn(kWPerf)); return;
-    case kTogIsle: WriteDword(L"Island", !IslandOn()); IslandEnable(IslandOn()); return;
-    case kIsleForm0: case kIsleForm1: WriteDword(L"IslandForm", (DWORD)(id - kIsleForm0)); IslandRender(true); return;
+    case kTogIsle: WriteDword(L"Island", !IslandOn()); IslandSync(); return;
+    case kIsleForm0: case kIsleForm1: WriteDword(L"IslandForm", (DWORD)(id - kIsleForm0)); IslandEach([] { if (IslandPill()) IslandPeek(2500); else IslandRender(true); }); return; // a pílula aparece e depois se esconde
     case kIsleOpen0: case kIsleOpen1: WriteDword(L"IslandOpen", (DWORD)(id - kIsleOpen0)); return;
     case kTogIsleDrop: WriteDword(L"IslandDrop", !IslandReceives()); return;
-    case kTogIsleLive: WriteDword(L"IslandLive", !IslandLive()); IslandEnable(IslandOn()); return;
+    case kTogIsleLive: WriteDword(L"IslandLive", !IslandLive()); IslandSync(); return;
+    case kIsleMon0: case kIsleMon1: case kIsleMon2: case kIsleMon3: IslandMonToggle(id - kIsleMon0); IslandSync(); return;
     case kTogAiW: WriteDword(L"AiWidget", !WidgetOn(kWAi)); WidgetEnable(kWAi, WidgetOn(kWAi)); return;
     case kTogBatW: WriteDword(L"BatWidget", !WidgetOn(kWBat)); WidgetEnable(kWBat, WidgetOn(kWBat)); return;
     case kAiInstall: ClaudeInstallAndLogin(); return;
@@ -3686,6 +3687,7 @@ static std::vector<SIdx> SearchIndex() {
         {kPgWidgets, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
+        {kPgWidgets, T(L"Monitores da ilha", L"Island monitors", L"Monitores de la isla"), T(L"Ilha no topo", L"Island at the top", L"Isla en la parte superior")},
         {kPgWidgets, T(L"Seus widgets", L"Your widgets", L"Tus widgets"), nullptr},
         {kPgWidgets, T(L"Adicionar widgets", L"Add widgets", L"Añadir widgets"), nullptr},
         {kPgWidgets, T(L"Espaço em disco", L"Disk space", L"Espacio en disco"), nullptr, 0},
@@ -4471,7 +4473,18 @@ static void PaintSettings(HWND h) {
             }
             grp = 0;
         }}),
-        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), nullptr); rseg(r, 0, {T(L"Ao clicar", L"On click", L"Al hacer clic"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor")}, IslandHover() ? 1 : 0, kIsleOpen0); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), IslandPill() ? T(L"A pílula fica escondida até o cursor chegar ao topo da tela", L"The pill stays hidden until the cursor reaches the top of the screen", L"La píldora queda oculta hasta que el cursor llega a la parte superior") : nullptr); rseg(r, 0, {T(L"Ao clicar", L"On click", L"Al hacer clic"), T(L"Ao passar o cursor", L"On hover", L"Al pasar el cursor")}, IslandHover() ? 1 : 0, kIsleOpen0); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { // um botão por monitor, o principal primeiro; pode escolher mais de um
+            const auto mons = IslandMonList();
+            const int n = min(4, (int)mons.size());
+            rlabel(r, T(L"Monitores", L"Monitors", L"Monitores"), n > 1 ? T(L"Uma ilha em cada monitor escolhido", L"One island on each chosen monitor", L"Una isla en cada monitor elegido") : T(L"Com mais de um monitor, você escolhe em quais ela aparece", L"With more than one monitor, you choose where it appears", L"Con más de un monitor, eliges en cuáles aparece"));
+            float x = r.right - 16 * s;
+            for (int i = n - 1; i >= 0; --i) {
+                const std::wstring name = mons[i].primary ? T(L"Principal", L"Main", L"Principal") : L"Monitor " + std::to_wstring(i + 1);
+                x = button(x, (r.top + r.bottom) / 2, kIsleMon0 + i, name, IslandMonOn(mons[i]) ? 1 : 0, 120 * s) - 8 * s;
+            }
+            ctlL = x + 8 * s;
+        }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Tamanho", L"Size", L"Tamaño"), T(L"Vale para a ilha fechada e para a aberta", L"Applies to the closed and the open island", L"Vale para la isla cerrada y para la abierta")); rstep(r, kIsleSizeMinus, kIsleSizePlus, std::to_wstring(IslandSize()) + L"%"); }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Fechada, a ilha mostra a música, o foco ou o próximo compromisso", L"When closed, the island shows the music, the focus timer or the next appointment", L"Cerrada, la isla muestra la música, el foco o la próxima cita")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Leve um arquivo até a ilha para guardar ou converter", L"Drag a file onto the island to save or convert it", L"Lleva un archivo hasta la isla para guardarlo o convertirlo")); rtoggle(kTogIsleDrop, r, IslandReceives()); }}),
@@ -5813,7 +5826,7 @@ static void ResetSettings() {
         L"WallCalendar", L"WallCalBox", L"WallCalOpacity", L"WallCalNumbers", L"WallCalScale", L"WallCalX", L"WallCalY",
         L"ClockOn", L"ClockFont", L"ClockSize", L"ClockScale", L"ClockDocked", L"ClockX", L"ClockY", L"DockX", L"ClockApp", L"ClockChat", L"ClockOcr", L"ClockRec", L"ClockClean", L"ClockTheft", L"ClockPomo", L"ClockAgenda", L"PomoTimes", L"PomoColors",
         L"OcrOn", L"OcrJoin", L"OcrHotkey", L"CleanHotkey", L"RecHotkey", L"AgendaHotkey", L"FocusHotkey", L"PlayHotkey", L"SettingsHotkey", L"ClipOn", L"ClipIgnore", L"ClipHotkey", L"CleanAgeDays", L"CleanRecycle", L"RecHide", L"RecMic", L"RecSystemAudio",
-        L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop",
+        L"Island", L"IslandForm", L"IslandOpen", L"IslandSize", L"IslandLive", L"IslandDrop", L"IslandMonitors",
         L"DiskWidget", L"DiskWidgetX", L"DiskWidgetY", L"DiskLimit", L"DiskWarn", L"DiskAll", L"PerfWidget", L"PerfWidgetX", L"PerfWidgetY", L"PerfDocked", L"PerfDockX",
         L"BatWidget", L"BatWidgetX", L"BatWidgetY", L"BatDocked", L"BatDockX", L"MusicWidget", L"MusicWidgetX", L"MusicWidgetY", L"MusicDocked", L"MusicDockX", L"MusicCompact",
         L"AiWidget", L"AiEdge", L"AiPos", L"AiMonX", L"AiMonY", L"AiSize", L"AiShow", L"AiShowLeft", L"AiWarn", L"AiCrit", L"AiWeekRing", L"AiHideFull", L"AiResetNotify", L"AiResetSound"};

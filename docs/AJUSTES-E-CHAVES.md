@@ -43,6 +43,7 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Widgets | Ilha | `Island` | `kTogIsle` |
 | Widgets | Formato da ilha | `IslandForm` | `kIsleForm0` |
 | Widgets | Como a ilha abre | `IslandOpen` | `kIsleOpen0` |
+| Widgets | Monitores da ilha | `IslandMonitors` | `kIsleMon0` |
 | Widgets | Tamanho da ilha | `IslandSize` | `kIsleSizeMinus` |
 | Widgets | Atividades ao vivo | `IslandLive` | `kTogIsleLive` |
 | Widgets | Receber arquivos | `IslandDrop` | `kTogIsleDrop` |
