@@ -20,6 +20,9 @@ struct RecUi {
     rec::Recorder* rc = nullptr;
 };
 static RecUi g_rec;
+static void IslandRenderAll();         // Island.inc.h
+static void IslandCapture(bool show);
+static int IslandRoom(HMONITOR m);
 
 static void RecRender() {
     HWND w = g_rec.wnd;
@@ -151,13 +154,14 @@ static void RecHideClock(bool on) {
 }
 
 static void RecStart() {
-    if (g_rec.state == 1 && g_rec.rc && g_rec.rc->Paused()) { g_rec.rc->Pause(false); RecRender(); return; }
+    if (g_rec.state == 1 && g_rec.rc && g_rec.rc->Paused()) { g_rec.rc->Pause(false); RecRender(); IslandRenderAll(); return; }
     if (g_rec.state) return;
     if (!g_rec.excluded && MessageBoxW(g_rec.wnd, T(L"Este Windows não deixa esconder a barra da gravação: ela vai aparecer no vídeo. Gravar assim mesmo?",
                                                      L"This Windows can't hide the recording bar: it will appear in the video. Record anyway?",
                                                      L"Este Windows no permite ocultar la barra de grabación: aparecerá en el video. ¿Grabar de todos modos?"),
                                        L"Vizu", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     if (g_rec.hide) RecHideClock(true);
+    IslandCapture(false); // antes do primeiro quadro
     rec::Options o;
     o.mon = MonitorFromWindow(g_rec.wnd, MONITOR_DEFAULTTONEAREST);
     o.sysAudio = g_rec.sys; o.mic = g_rec.mic; o.hide = g_rec.hide;
@@ -165,19 +169,19 @@ static void RecStart() {
     if (!g_rec.rc) g_rec.rc = new rec::Recorder();
     std::wstring err;
     if (!g_rec.rc->Start(o, &err)) {
-        RecHideClock(false);
+        RecHideClock(false); IslandCapture(true);
         ShowToast(T(L"Não foi possível gravar", L"Couldn't record", L"No se pudo grabar"), err, 7000, 2);
         return;
     }
     g_rec.state = 1;
     SetTimer(g_rec.wnd, 1, 250, nullptr);
-    RecRender();
+    RecRender(); IslandRenderAll();
 }
 static void RecStop() {
     if (g_rec.state != 1 || !g_rec.rc) return;
     g_rec.state = 2;
     g_rec.rc->Stop(); // o motor fecha o arquivo e avisa com WM_REC_DONE
-    RecRender();
+    RecRender(); IslandRenderAll();
 }
 static void RecClose() {
     if (g_rec.state) return;
@@ -203,7 +207,7 @@ static LRESULT CALLBACK RecProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (hit) {
         case kRecNone: ReleaseCapture(); SendMessage(h, WM_NCLBUTTONDOWN, HTCAPTION, 0); return 0; // arrastar (até para outro monitor)
         case kRecGo: RecStart(); return 0;
-        case kRecPause: if (g_rec.rc) g_rec.rc->Pause(true); break;
+        case kRecPause: if (g_rec.rc) g_rec.rc->Pause(true); IslandRenderAll(); break;
         case kRecStop: RecStop(); return 0;
         case kRecSys: g_rec.sys = !g_rec.sys; WriteDword(L"RecSystemAudio", g_rec.sys); break;
         case kRecMic: g_rec.mic = !g_rec.mic; WriteDword(L"RecMic", g_rec.mic); break;
@@ -215,7 +219,7 @@ static LRESULT CALLBACK RecProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_REC_DONE: {
         KillTimer(h, 1);
-        RecHideClock(false);
+        RecHideClock(false); IslandCapture(true);
         g_rec.state = 0;
         rec::Recorder* r = g_rec.rc;
         r->Join();
@@ -228,6 +232,7 @@ static LRESULT CALLBACK RecProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             ShowToast(T(L"Gravação salva · clique para ver na pasta", L"Recording saved · click to show in folder", L"Grabación guardada · clic para ver en la carpeta"), text, 8000, 1);
         } else ShowToast(T(L"A gravação não foi salva", L"The recording wasn't saved", L"La grabación no se guardó"), r->Error(), 8000, 2);
         delete r; g_rec.rc = nullptr;
+        IslandRenderAll();
         DestroyWindow(h);
         return 0;
     }
@@ -256,7 +261,8 @@ static void OpenRecordBar() {
     GetMonitorInfoW(mon, &mi);
     int cx = (mi.rcWork.left + mi.rcWork.right) / 2;
     g_rec.wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE, L"DesignThumbsRecord", L"Vizu", WS_POPUP,
-                                cx, mi.rcWork.top + 4, 1, 1, nullptr, nullptr, g_inst, nullptr);
+                                cx, mi.rcWork.top + 4 + IslandRoom(mon), 1, 1, // embaixo da ilha, sem cobrir
+                                nullptr, nullptr, g_inst, nullptr);
     if (!g_rec.wnd) return;
     g_rec.excluded = SetWindowDisplayAffinity(g_rec.wnd, WDA_EXCLUDEFROMCAPTURE) != FALSE; // a barra nunca entra no vídeo
     RecRender();

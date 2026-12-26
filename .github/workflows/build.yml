@@ -62,6 +62,12 @@ jobs:
           g++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined -o build/ical-tests tests/ical_tests.cpp
           timeout 60 build/ical-tests
 
+      # Ilha: qual atividade aparece quando há mais de uma.
+      - name: Testar a prioridade da ilha
+        run: |
+          g++ -std=c++20 -O1 -Wall -Wextra -o build/island-tests tests/island_tests.cpp
+          timeout 60 build/island-tests
+
       # Gravar tela: relógio com pausa, áudio alinhado (silêncio do loopback), mixagem sem estouro, nome do arquivo.
       - name: Testar a gravação de tela
         run: |

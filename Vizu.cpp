@@ -785,6 +785,7 @@ static void CopyImage() {
 
 static std::vector<std::wstring> g_convFiles;
 static bool g_converting;
+static void IslandRenderAll(); // Island.inc.h: a ilha mostra a conversão
 static std::wstring g_toastTitle, g_toastText;
 static int g_toastState;           // 0 convertendo, 1 pronto, 2 erro
 static std::wstring g_toastLog;    // detalhes do último erro de conversão
@@ -1454,11 +1455,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         swprintf(t, 96, T(L"%u de %u arquivo(s)", L"%u of %u file(s)", L"%u de %u archivo(s)"), (unsigned)wp, (unsigned)lp);
         g_toastText = t;
         InvalidateRect(g_toastWnd, nullptr, FALSE);
+        IslandRenderAll();
         return 0;
     }
     case WM_CONV_DONE: {
         auto* r = (jobs::Result*)lp;
         g_converting = false;
+        IslandRenderAll();
         g_toastOutputs = r->outputs;
         if (r->outputs.empty()) ShowToast(T(L"Não foi possível concluir", L"Couldn't finish", L"No se pudo completar"), g_jobLabel, 6000, 2);
         else {
@@ -1666,6 +1669,7 @@ static void StartBatches(std::vector<Batch> batches, const std::wstring& label) 
     g_jobLabel = label;
     g_toastDone = 0; g_toastTotal = (UINT)total;
     g_toastAction = 0;
+    IslandRenderAll();
     ShowToast(label, T(L"Preparando…", L"Preparing…", L"Preparando…"), 0, 0);
     HWND wnd = g_wnd;
     std::thread([batches, total, wnd] {
@@ -1750,6 +1754,7 @@ static void StartZip(std::vector<std::wstring> files) {
     g_toastOutputs.clear();
     g_jobLabel = T(L"Compactando em ZIP", L"Compressing to ZIP", L"Comprimiendo en ZIP");
     g_toastDone = 0; g_toastTotal = (UINT)files.size(); g_toastAction = 0;
+    IslandRenderAll();
     ShowToast(g_jobLabel, T(L"Preparando…", L"Preparing…", L"Preparando…"), 0, 0);
     HWND wnd = g_wnd;
     std::thread([files, wnd] {
@@ -4533,7 +4538,7 @@ static void PaintSettings(HWND h) {
     drawSection(bt, rows);
 
     rows = {
-        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Fechada, a ilha mostra a música, o foco ou o próximo compromisso", L"When closed, the island shows the music, the focus timer or the next appointment", L"Cerrada, la isla muestra la música, el foco o la próxima cita")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Fechada, a ilha mostra gravação, conversão, foco, compromisso ou música, nessa ordem", L"When closed, the island shows recording, conversion, focus, appointment or music, in that order", L"Cerrada, la isla muestra grabación, conversión, foco, cita o música, en ese orden")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Leve um arquivo até a ilha para guardar ou converter", L"Drag a file onto the island to save or convert it", L"Lleva un archivo hasta la isla para guardarlo o convertirlo")); rtoggle(kTogIsleDrop, r, IslandReceives()); }}),
     };
     drawSection(T(L"Comportamento", L"Behavior", L"Comportamiento"), rows);
