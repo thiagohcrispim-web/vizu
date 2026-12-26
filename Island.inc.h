@@ -1,4 +1,4 @@
-// Island.inc.h - ilha no topo da tela. Fechada: hora e data ou a atividade ao vivo (foco, compromisso ou música).
+// Island.inc.h - ilha no topo da tela. Fechada: hora e data ou a atividade ao vivo (gravação, conversão, foco, compromisso ou música; a ordem está em IslandLive.h).
 // Aberta (IslandOpen.inc.h): as abas Início, Música, Agenda, Arquivos e IA. Um arquivo arrastado até ela abre as áreas Guardar e Converter (IslandFiles.inc.h).
 // Protótipo aprovado: docs/design/prototipo/Configuracoes-e-Ilha.html.
 // Incluído no Widgets.inc.h depois do MusicUi.inc.h (usa MusicPick, MusicCover e WidgetPresent).
@@ -10,7 +10,9 @@
 // Pílula: fechada, fica escondida até o cursor chegar ao topo; no lugar dela sobra uma faixa invisível de 2 px, que percebe o cursor sem consultar a posição o tempo todo.
 // Tempos: 1 = a cada segundo, 2 = animação, 3 = abrir ao passar o cursor, 4 = fechar ao sair, 5 = resposta do player, 6 = clique fora, 7 = esconder a pílula, 8 = menu.
 
-enum { kIsNone, kIsClock, kIsFocus, kIsEvent, kIsMusic };
+#include "IslandLive.h"
+using namespace isle;
+
 // Valor que caminha até o alvo; mudar o alvo no meio continua de onde estava.
 struct IsTween {
     enum { Linear, Out, Spring };
@@ -34,6 +36,7 @@ struct Island {
     int tab = 0, tabFrom = 0, day = 0; // day: 0 = segunda desta semana
     int hot = 0, press = 0;         // ids de IslandOpen.inc.h (0 = nada)
     std::vector<IsHit> hits;
+    IsTween prog;                   // andamento da conversão
     IsTween w, h, rad, lensX, lensW, show; // show: pílula à vista (1) ou escondida (0)
     IsTween lay[3];                 // opacidade de cada camada: 0 fechada, 1 aberta, 2 recebendo arquivo
     POINT pressAt = {};
@@ -236,7 +239,7 @@ static void IslandRender(bool force) {
     Island& n = g_is;
     if (!n.wnd || n.hidden) return;
     n.an.Frame(); n.an.now = IslandMs();
-    // ---------- o que mostrar: foco, compromisso em até 15 min, música, compromisso na próxima hora, relógio ----------
+    // ---------- o que mostrar (prioridade em IslandLive.h) ----------
     int kind = kIsClock;
     std::wstring mid, right;
     media::Snapshot snap;
@@ -248,17 +251,28 @@ static void IslandRender(bool force) {
         AgendaItem ev; LONGLONG mins = 0;
         const bool soon = g_clock.agendaOn && AgendaNext(&ev, &mins);
         if (pl && pl->playing()) n.playedAt = GetTickCount64();
-        const bool music = pl && n.playedAt && GetTickCount64() - n.playedAt < 60000; // pausada: fica mais 1 minuto
-        if (g_clock.on && g_clock.phase) {
-            kind = kIsFocus;
-            mid = g_clock.phase == 1 ? T(L"Foco", L"Focus", L"Foco") : T(L"Pausa", L"Break", L"Pausa");
+        Activity act;
+        act.rec = g_rec.state != 0; act.conv = g_converting; act.focus = g_clock.phase != 0;
+        if (soon) act.event = mins;
+        act.music = pl && n.playedAt && GetTickCount64() - n.playedAt < 60000; // pausada: fica mais 1 minuto
+        kind = Pick(act);
+        if (kind == kIsRec) {
+            const bool off = g_rec.state == 1 && g_rec.rc && g_rec.rc->Paused();
+            mid = g_rec.state == 2 ? T(L"Salvando o vídeo", L"Saving the video", L"Guardando el video") : off ? T(L"Gravação pausada", L"Recording paused", L"Grabación en pausa") : T(L"Gravando", L"Recording", L"Grabando");
+            const LONGLONG e = g_rec.rc ? g_rec.rc->Elapsed() / 10000000 : 0;
+            if (e >= 3600) swprintf(b, 64, L"%lld:%02lld:%02lld", e / 3600, e / 60 % 60, e % 60); else swprintf(b, 64, L"%lld:%02lld", e / 60, e % 60);
+            right = b;
+        } else if (kind == kIsJob) {
+            mid = g_jobLabel;
+            if (g_toastTotal > 1) { swprintf(b, 64, T(L"%u de %u", L"%u of %u", L"%u de %u"), g_toastDone, g_toastTotal); right = b; }
+        } else if (kind == kIsFocus) {
+            mid = g_clock.paused ? T(L"Foco em pausa", L"Focus paused", L"Foco en pausa") : g_clock.phase == 1 ? T(L"Foco", L"Focus", L"Foco") : T(L"Pausa", L"Break", L"Pausa");
             ULONGLONG left = (ClockLeft() + 999) / 1000;
             swprintf(b, 64, L"%llu:%02llu", left / 60, left % 60); right = b;
-        } else if (soon && (mins <= 15 || !music)) {
-            kind = kIsEvent; mid = ev.title;
+        } else if (kind == kIsEvent) {
+            mid = ev.title;
             if (mins) { swprintf(b, 64, L"%lld min", mins); right = b; } else right = T(L"Agora", L"Now", L"Ahora");
-        } else if (music) {
-            kind = kIsMusic;
+        } else if (kind == kIsMusic) {
             mid = pl->title.empty() ? MusicAppName(pl->app) : pl->title;
         }
     }
@@ -290,6 +304,8 @@ static void IslandRender(bool force) {
     if (!big && n.an.now - n.kindT0 < 330) moving = true;
     const bool shown = !pill || big || n.near_;
     const float show = n.show.Get(shown ? 1.0f : 0.0f, n.an.now, red ? 0.0f : shown ? 260.0f : 200.0f, IsTween::Out, 0, &moving);
+    const bool many = kind == kIsJob && g_toastTotal > 1; // um arquivo só não tem andamento para mostrar
+    const float prog = !many ? (n.prog.set = false, 0.0f) : n.prog.Get((float)g_toastDone / g_toastTotal, n.an.now, red ? 0.0f : 240.0f, IsTween::Out, 0, &moving);
     const float stripW = 240 * s; // faixa que percebe o cursor no topo (menor que a janela da ilha fechada)
     const bool closed = !big && aOpen <= 0 && aDrop <= 0;
     const bool bars = !red && (closed ? playing : n.tab == kIgMusic && pl && pl->playing()); // as barrinhas andam
@@ -340,7 +356,7 @@ static void IslandRender(bool force) {
         if (SUCCEEDED(rt->CreateSolidColorBrush(bg, &br))) { rt->FillGeometry(g, br); br->SetColor(edge); rt->DrawGeometry(g, br, 0.8f * s); br->Release(); }
         g->Release();
     }
-    if (th.neon) { // Crispy: fio de luz embaixo, que some nas pontas
+    if (th.neon && (big || !many)) { // Crispy: fio de luz embaixo, que some nas pontas
         D2D1_COLOR_F c0 = th.accent, c1 = th.accent; c0.a = 0; c1.a = 0.75f;
         D2D1_GRADIENT_STOP st[3] = {{0, c0}, {0.5f, c1}, {1, c0}};
         ID2D1GradientStopCollection* sc = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
@@ -364,8 +380,13 @@ static void IslandRender(bool force) {
         D2D1_RECT_F q = D2D1::RectF(x0, cy - 11 * s, x0 + 22 * s, cy + 11 * s);
         MusicCover(p, *pl, q, 4.8f * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.12f * in), text, in);
         x0 += 22 * s;
+    } else if (kind == kIsRec) { // bolinha vermelha; pausada, só o contorno
+        const D2D1_RECT_F q = D2D1::RectF(x0 + 2 * s, cy - 5 * s, x0 + 12 * s, cy + 5 * s);
+        D2D1_COLOR_F red_ = ui::Rgba(0xE5372B); red_.a *= in;
+        if (g_rec.state == 1 && g_rec.rc && !g_rec.rc->Paused()) p.Fill(q, 5 * s, red_); else p.Stroke(q, 5 * s, red_, 1.6f * s);
+        x0 += 14 * s;
     } else {
-        p.Feather(kind == kIsFocus ? "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0"
+        p.Feather(kind == kIsJob ? "M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" : kind == kIsFocus ? "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0"
                                    : kIsIcon[kIgAgenda],
                   D2D1::RectF(x0, top, x0 + 17 * s, lb), 16.5f * s, text, 1.8f);
         x0 += 17 * s;
@@ -380,6 +401,12 @@ static void IslandRender(bool force) {
         x1 -= rw;
     }
     p.Text(mid, D2D1::RectF(x0 + 10 * s, top, x1 - 10 * s, lb), 12.5f, text, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    if (in > 0 && many) { // andamento, embaixo da linha
+        D2D1_COLOR_F track = ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.14f * in), fill = th.accent; fill.a *= in;
+        const float a = l + 18 * s, z = r - 18 * s, y0 = top + min(h, 34 * s) - 5 * s;
+        p.Fill(D2D1::RectF(a, y0, z, y0 + 2 * s), 1 * s, track);
+        if (prog > 0) p.Fill(D2D1::RectF(a, y0, a + max(2 * s, (z - a) * prog), y0 + 2 * s), 1 * s, fill);
     }
     rt->PopAxisAlignedClip();
     float tabsW = 0;
@@ -398,6 +425,13 @@ static void IslandRender(bool force) {
 
 static void IslandTop() { for (HWND w : {g_is.shadow, g_is.wnd}) SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 static void IslandRenderAll() { IslandEach([] { IslandRender(true); }); }
+// Enquanto grava a tela, a ilha fica fora do vídeo, como a barra da gravação.
+static void IslandCapture(bool show) { IslandEach([&] { for (HWND w : {g_is.shadow, g_is.wnd}) SetWindowDisplayAffinity(w, show ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE); }); }
+static int IslandRoom(HMONITOR m) { // altura que a ilha fechada ocupa no topo do monitor (0: não há ilha nele)
+    int h = 0;
+    IslandEach([&] { if (g_is.mon == m) h = (int)((IslandPill() ? 44 : 34) * GetDpiForWindow(g_is.wnd) / 96.0f * IslandSize() / 100.0f); });
+    return h;
+}
 
 // Some em tela cheia (vídeo, jogo, apresentação) no monitor dela e volta depois.
 static void IslandVisible() {
@@ -659,6 +693,7 @@ static void IslandCreate(const IslandMon& m) {
         n.drop = new IslandDrop(&n);
         if (FAILED(RegisterDragDrop(n.wnd, n.drop))) { n.drop->Release(); n.drop = nullptr; OleUninitialize(); }
     }
+    if (g_rec.state) IslandCapture(false);
     n.near_ = IslandPill();
     IslandRender(true);
     ShowWindow(n.shadow, SW_SHOWNOACTIVATE); ShowWindow(n.wnd, SW_SHOWNOACTIVATE);

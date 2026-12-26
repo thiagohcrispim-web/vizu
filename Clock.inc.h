@@ -478,8 +478,9 @@ static void ClockRender() {
     float ty = cy, tsz = fpx;
     if (pomo) { // rótulo pequeno acima
         const wchar_t* lab = g_clock.phase == 1 ? T(L"FOCO", L"FOCUS", L"ENFOQUE") : g_clock.phase == 2 ? T(L"PAUSA", L"BREAK", L"PAUSA") : T(L"PAUSA LONGA", L"LONG BREAK", L"PAUSA LARGA");
-        wchar_t lb[48]; swprintf(lb, 48, g_clock.phase == 1 ? L"%ls · %d/4%ls" : L"%ls%ls%ls", lab, g_clock.phase == 1 ? g_clock.done % 4 + 1 : 0, g_clock.paused ? L"  ‖" : L"");
-        if (g_clock.phase != 1) swprintf(lb, 48, L"%ls%ls", lab, g_clock.paused ? L"  ‖" : L"");
+        const wchar_t* halt = g_clock.paused ? L"  ‖" : L"";
+        wchar_t lb[48];
+        if (g_clock.phase == 1) swprintf(lb, 48, L"%ls · %d/4%ls", lab, g_clock.done % 4 + 1, halt); else swprintf(lb, 48, L"%ls%ls", lab, halt);
         p.Text(lb, D2D1::RectF(x, card.top + 8 * s, x + timeW, card.top + 20 * s), 9.5f, ui::Rgba(pc), DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
         ty = cy + 6 * s; tsz = fpx * 0.82f;
     }

@@ -377,3 +377,9 @@ arquivos: Island.inc.h
 exigido: WidgetPresent\(tmp, clear,
 motivo: esconder a sombra com a pílula e mostrar de novo a deixava por cima da ilha, que sumia ao receber um arquivo. Escondida, a sombra recebe um desenho vazio
 origem: ilha, base nova (dezembro de 2026)
+
+id: relogio-formato-condicional
+arquivos: Clock.inc.h
+proibido: swprintf\([^;]*\? L"[^"]*%d[^"]*" : L"[^"]*%ls
+motivo: o mesmo argumento servia a %d e a %ls. No fim do Foco, o relógio lia um número como endereço de texto e o programa caía. Cada formato com a sua chamada
+origem: ilha, atividades ao vivo (dezembro de 2026)
