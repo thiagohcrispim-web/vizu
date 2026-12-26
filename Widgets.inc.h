@@ -217,6 +217,7 @@ static void WidgetPresent(Widget& wd, HBITMAP bmp, LONG px, LONG py, UINT Wt, UI
 static void WidgetEnable(int k, bool on);
 #include "AiNotch.inc.h"
 #include "MusicUi.inc.h"
+#include "ClaudeUi.inc.h"
 #include "Island.inc.h"
 
 // Desempenho anexado à barra de tarefas: cabe na altura dela e segue a cor dela, como o relógio anexado.

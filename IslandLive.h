@@ -3,7 +3,7 @@
 #pragma once
 
 namespace isle {
-enum Kind { kIsNone, kIsClock, kIsFocus, kIsEvent, kIsMusic, kIsRec, kIsJob };
+enum Kind { kIsNone, kIsClock, kIsFocus, kIsEvent, kIsMusic, kIsRec, kIsJob, kIsClaude }; // kIsClaude: aviso de poucos segundos, passa na frente de tudo
 
 struct Activity {
     bool rec = false;     // gravando ou salvando o vídeo

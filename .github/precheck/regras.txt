@@ -383,3 +383,9 @@ arquivos: Clock.inc.h
 proibido: swprintf\([^;]*\? L"[^"]*%d[^"]*" : L"[^"]*%ls
 motivo: o mesmo argumento servia a %d e a %ls. No fim do Foco, o relógio lia um número como endereço de texto e o programa caía. Cada formato com a sua chamada
 origem: ilha, atividades ao vivo (dezembro de 2026)
+
+id: claude-hook-sai-ao-desinstalar
+arquivos: Vizu.cpp
+exigido: ClaudeUndo\(\); // sem isto o Claude Code chamaria
+motivo: um hook esquecido no settings.json faz o Claude Code mostrar erro em toda sessão, chamando um programa que não existe mais. Aconteceu com o NotchNook no PC de quem usa o Vizu
+origem: ilha, avisos do Claude Code (dezembro de 2026)
