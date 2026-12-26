@@ -1,4 +1,4 @@
-// IslandFiles.inc.h - ilha: receber arquivos arrastados (Guardar ou Converter) e a aba Arquivos.
+// IslandFiles.inc.h - ilha: receber arquivos arrastados (Guardar ou um alvo por formato) e a aba Arquivos.
 // Incluído no IslandOpen.inc.h, depois de IsDraw. A conversão é a mesma da conversão rápida (StartJob, em Vizu.cpp).
 //
 // A ilha guarda só o CAMINHO (ilha-arquivos.txt): o arquivo original nunca é movido, copiado nem apagado por ela.
@@ -15,8 +15,9 @@ struct IslandShelf {
     int skip = 0;                   // quantos dos mais novos a rolagem deixou de fora
     // arrastando por cima da ilha
     std::vector<std::wstring> over;
-    int zone = 0;                   // 1 Guardar, 2 Converter
-    bool convertible = false, dragOut = false;
+    int zone = -1;                  // -1 nenhum, 0 Guardar, 1 em diante o formato
+    int can = 0;                    // o que IslandConverts disse deles
+    bool dragOut = false;
     HWND at = nullptr;              // em qual ilha (há uma por monitor)
 };
 static IslandShelf g_isf;
@@ -194,32 +195,42 @@ static void IslandFilesPanel(IsDraw& d, float x, float y, float w) {
     d.text(b, x, y, bx - x, 32, 12, c.text2);
 }
 
-// Um arquivo está sobre a ilha: as duas áreas de soltar. zones recebe as posições (para saber onde o cursor está).
+// Um arquivo está sobre a ilha: Guardar e um alvo por formato. A posição dos alvos vem de DropTile, a mesma conta que diz onde o cursor está.
+static int IslandDropFormats() { return g_isf.can == 2 ? kIsFormats : g_isf.can; }
+static ops::Format IslandDropFormat(int zone) { return g_isf.can == 1 ? ops::kPdf : kIsFormat[zone - 1]; }
 static void IslandDrawDrop(IsDraw& d, float l, float t, float r, float b) {
-    const float s = d.s, pad = 14 * s, mid = (l + r) / 2;
-    const wchar_t* name[2] = {T(L"Guardar", L"Save", L"Guardar"), T(L"Converter", L"Convert", L"Convertir")};
-    const wchar_t* sub[2] = {T(L"Fica na aba Arquivos", L"Stays in the Files tab", L"Queda en la pestaña Archivos"),
-                             g_isf.convertible ? T(L"PNG, JPG, PDF ou WEBP", L"PNG, JPG, PDF or WEBP", L"PNG, JPG, PDF o WEBP") : T(L"Este tipo não converte", L"This type can't be converted", L"Este tipo no se convierte")};
-    const char* icon[2] = {"M12 3v12M7 10l5 5 5-5M4 21h16", kIsConv};
-    const float all = d.a;
-    for (int i = 0; i < 2; ++i) {
-        const D2D1_RECT_F q = D2D1::RectF(i ? mid + 5 * s : l + pad, t + pad, i ? r - pad : mid - 5 * s, b - pad);
+    const float s = d.s, all = d.a;
+    const int n = IslandDropFormats();
+    for (int i = 0; i <= max(1, n); ++i) { // o que não converte mostra um alvo apagado, que explica por quê
+        const Tile k = DropTile(i, max(1, n), (r - l) / s);
+        const D2D1_RECT_F q = D2D1::RectF(l + k.l * s, t + kTilePad * s, l + k.r * s, b - kTilePad * s);
         if (q.right - q.left < 20 * s || q.bottom - q.top < 20 * s) continue; // ainda crescendo
-        const float on = g_is.an.Get(980 + i, g_isf.zone == i + 1 ? 1.0f : 0.0f, 140);
-        d.a = all * (i && !g_isf.convertible ? 0.42f : 1);
+        const float on = g_is.an.Get(980 + i, g_isf.zone == i ? 1.0f : 0.0f, 140);
+        d.a = all * (i && !n ? 0.42f : 1);
         D2D1_COLOR_F tint = d.c.acc; tint.a = 0.14f;
         if (on > 0) d.p.Fill(q, 18 * s, d.k(tint, on));
         if (on < 1) d.dashed(q, 18 * s, d.k(d.c.text2, 1 - on));
         if (on > 0) { const float in = 0.75f * s; d.p.Stroke(D2D1::RectF(q.left + in, q.top + in, q.right - in, q.bottom - in), 18 * s - in, d.k(d.c.acc, on), 1.5f * s); }
+        const wchar_t* conv = T(L"Converter", L"Convert", L"Convertir");
+        const wchar_t* name = !i ? T(L"Guardar", L"Save", L"Guardar") : n ? ops::Name(IslandDropFormat(i)) : conv;
+        const wchar_t* sub = !i ? T(L"Fica na aba Arquivos", L"Stays in the Files tab", L"Queda en Archivos") : n ? conv : T(L"Este tipo não converte", L"This type can't be converted", L"Este tipo no se convierte");
         const float cx = (q.left + q.right) / 2, y = (q.top + q.bottom) / 2 - 37 * s, tw = q.right - q.left - 12 * s;
-        d.icon(icon[i], cx - 13 * s, y, 26, ui::Mix(d.c.text, d.c.acc, on), 1.5f);
-        d.text(name[i], cx - tw / 2, y + 36 * s, tw, 20, 14, d.c.text, true, DWRITE_TEXT_ALIGNMENT_CENTER);
-        d.text(sub[i], cx - tw / 2, y + 58 * s, tw, 16, 12, d.c.text2, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+        d.icon(i ? kIsConv : "M12 3v12M7 10l5 5 5-5M4 21h16", cx - 13 * s, y, 26, ui::Mix(d.c.text, d.c.acc, on), 1.5f);
+        d.text(name, cx - tw / 2, y + 36 * s, tw, 20, 14, d.c.text, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+        d.text(sub, cx - tw / 2, y + 58 * s, tw, 16, 12, d.c.text2, false, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     d.a = all;
 }
 
+static void IslandConvert(const std::vector<std::wstring>& files, ops::Format f, int can) { // cria arquivos novos; o aviso mostra o progresso e o resultado
+    jobs::Job j = BaseJob();
+    j.format = f;
+    if (can == 1) j.action = jobs::kOfficePdf;
+    StartJob(files, j, std::wstring(T(L"Convertendo para ", L"Converting to ", L"Convirtiendo a ")) + ops::Name(f));
+}
+
 // ---------- receber (IDropTarget) ----------
+static void IslandPeek(int ms);
 static std::vector<std::wstring> IslandDropFiles(IDataObject* o) {
     std::vector<std::wstring> r;
     FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -241,14 +252,15 @@ class IslandDrop : public IDropTarget {
     IDropTargetHelper* help_ = nullptr; // a imagem do arquivo que segue o cursor
     int zoneAt(POINTL q) {
         const RECT& r = g_is.body;
-        return q.x < (r.left + r.right) / 2 || !g_isf.convertible ? 1 : 2;
+        const float s = GetDpiForWindow(g_is.wnd) / 96.0f * IslandSize() / 100.0f;
+        return DropAt((q.x - r.left) / s, (q.y - r.top) / s, (r.right - r.left) / s, (r.bottom - r.top) / s, IslandDropFormats());
     }
     DWORD over(POINTL q, DWORD allowed) { // só copiar ou atalho: nunca "mover", que faria a origem apagar o arquivo
-        const int z = g_isf.over.empty() ? 0 : zoneAt(q);
+        const int z = g_isf.over.empty() ? -1 : zoneAt(q);
         if (z != g_isf.zone) { g_isf.zone = z; IslandRender(true); }
-        return !z ? DROPEFFECT_NONE : allowed & DROPEFFECT_COPY ? DROPEFFECT_COPY : allowed & DROPEFFECT_LINK;
+        return z < 0 ? DROPEFFECT_NONE : allowed & DROPEFFECT_COPY ? DROPEFFECT_COPY : allowed & DROPEFFECT_LINK;
     }
-    void end() { g_isf.over.clear(); g_isf.zone = 0; }
+    void end() { g_isf.over.clear(); g_isf.zone = -1; }
 public:
     explicit IslandDrop(Island* isle) : isle_(isle) { CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&help_)); }
     virtual ~IslandDrop() { if (help_) help_->Release(); }
@@ -263,7 +275,7 @@ public:
         end(); g_isf.at = g_is.wnd;
         if (IslandReceives() && !g_isf.dragOut) g_isf.over = IslandDropFiles(o);
         if (!g_isf.over.empty()) {
-            g_isf.convertible = IslandConverts(g_isf.over) != 0;
+            g_isf.can = IslandConverts(g_isf.over);
             for (UINT_PTR t : {3, 4}) KillTimer(g_is.wnd, t);
         }
         *e = over(q, *e);
@@ -290,8 +302,16 @@ public:
         const std::vector<std::wstring> got = g_isf.over;
         end();
         if (*e == DROPEFFECT_NONE || got.empty()) { IslandRender(true); return S_OK; }
-        IslandFilesAdd(got);
-        g_isf.formats = z == 2;
+        IslandFilesAdd(got); // convertendo ou não, o caminho fica na aba Arquivos
+        g_isf.formats = false;
+        const bool busy = g_converting;
+        if (z > 0) IslandConvert(got, IslandDropFormat(z), g_isf.can); // ocupado: só avisa, e o arquivo espera na aba
+        if (z > 0 && !busy) { // fecha e mostra o andamento
+            if (g_is.open) IslandSetOpen(false);
+            g_is.still = true; // o cursor ainda está em cima: não reabre sozinha
+            if (IslandHides()) IslandPeek(2500); else IslandRender(true);
+            return S_OK;
+        }
         if (g_is.open) { g_is.tabFrom = g_is.tab = kIgFiles; g_is.tabT0 = -1e9; IslandFilesPics(false); IslandRender(true); }
         else IslandSetOpen(true, kIgFiles);
         return S_OK;
@@ -344,12 +364,7 @@ static bool IslandFilesAct(int id) { // cliques da aba; false = não é daqui
         const int can = IslandConverts(sel);
         const ops::Format f = kIsFormat[id - kIhFmt0];
         g_isf.formats = false;
-        if (can) {
-            jobs::Job j = BaseJob();
-            j.format = f;
-            if (can == 1) j.action = jobs::kOfficePdf;
-            StartJob(sel, j, std::wstring(T(L"Convertendo para ", L"Converting to ", L"Convirtiendo a ")) + ops::Name(f)); // o aviso mostra o progresso e o resultado
-        }
+        if (can) IslandConvert(sel, f, can);
     } else return false;
     IslandFilesPics(false);
     IslandRender(true);

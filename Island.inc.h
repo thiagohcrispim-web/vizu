@@ -310,7 +310,7 @@ static void IslandRender(bool force) {
     bool moving = false;
     const int st = IslandReceiving() ? 2 : n.open ? 1 : 0; // o que está na tela
     const bool big = st != 0;
-    const float dropW = n.open ? openW : min(440.0f, maxW), dropH = n.open ? openH : 166.0f; // já aberta: não encolhe, senão o cursor ficaria de fora
+    const float dropW = n.open ? openW : min(g_isf.can == 2 ? 600.0f : 440.0f, maxW), dropH = n.open ? openH : 166.0f; // já aberta: não encolhe, senão o cursor ficaria de fora
     const float ds = red ? 0.0f : big ? 480.0f : 300.0f; const int cv_ = big ? IsTween::Spring : IsTween::Out;
     const float w = n.w.Get(st == 2 ? dropW : n.open ? openW : kind == kIsClock ? 184.0f : 272.0f, n.an.now, ds, cv_, 0, &moving) * s;
     const float h = n.h.Get(st == 2 ? dropH : n.open ? openH : 34.0f, n.an.now, ds, cv_, 0, &moving) * s;
@@ -789,7 +789,7 @@ static void IslandClose() { // tira a ilha da vez
     Island& n = g_is;
     HWND w = n.wnd, sh = n.shadow;
     if (n.drop) { RevokeDragDrop(w); n.drop->Release(); OleUninitialize(); }
-    if (g_isf.at == w) { g_isf.over.clear(); g_isf.zone = 0; g_isf.at = nullptr; }
+    if (g_isf.at == w) { g_isf.over.clear(); g_isf.zone = -1; g_isf.at = nullptr; }
     n = Island();
     DestroyWindow(w); DestroyWindow(sh);
 }
