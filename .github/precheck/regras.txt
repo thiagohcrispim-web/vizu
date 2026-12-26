@@ -389,3 +389,9 @@ arquivos: Vizu.cpp
 exigido: ClaudeUndo\(\); // sem isto o Claude Code chamaria
 motivo: um hook esquecido no settings.json faz o Claude Code mostrar erro em toda sessão, chamando um programa que não existe mais. Aconteceu com o NotchNook no PC de quem usa o Vizu
 origem: ilha, avisos do Claude Code (dezembro de 2026)
+
+id: saida-sem-destrutores
+arquivos: Vizu.cpp
+proibido: ExitProcess\(0\);
+motivo: ExitProcess mata as threads e depois roda os destrutores globais; o do motor de música espera para sempre uma thread que já não existe. O Vizu travava ao fechar e ao atualizar com a ilha ou o widget de música ligados
+origem: v20.3.0 (atualização pelo ícone da bandeja travava)

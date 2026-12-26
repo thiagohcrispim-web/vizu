@@ -21,6 +21,11 @@ jobs:
             build/pdfium
           key: cdr-pdfium-${{ hashFiles('build.sh', 'cdr/**') }}
       - run: ./build.sh
+      # dist/ guarda versoes antigas: testa so a que acabou de ser compilada (ate a 20.3.0 este teste instalava a mais antiga)
+      - run: |
+          v=$(sed -n 's/.*kVersion = L"\([0-9.]*\)".*/\1/p' Update.h)
+          find dist -name 'Vizu_Setup_*_x64.exe' ! -name "Vizu_Setup_${v}_x64.exe" -delete
+          ls -l "dist/Vizu_Setup_${v}_x64.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: vizu-smoke
@@ -87,6 +92,7 @@ jobs:
           $setup = Start-Process $installer.FullName -ArgumentList '/S', '/update' -PassThru
           if (-not $setup.WaitForExit(60000)) { Write-Host '::error::instalador silencioso nao terminou em 60 s'; $failed = $true; Stacks $setup.ProcessName; Stop-Process -Id $setup.Id -Force }
           Get-ChildItem (Split-Path $exe) -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "instalado: $($_.Name) $($_.Length)" }
+          Write-Host "versao instalada: $((Get-Item $exe).VersionInfo.FileVersion) ($($installer.Name))"
           Start-Sleep 8
           Check 'instalar e iniciar'
           foreach ($f in 'foto1.png', 'foto2.jpg', 'desenho1.svg', 'desenho3.svg', 'desenho4.svg') {
@@ -104,5 +110,11 @@ jobs:
             [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
             Start-Sleep 2
           }
+          # Fechar com a ilha e o widget de musica ligados: na 20.3.0 o Vizu ficava preso na saida
+          Stop-Process -Name Vizu -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+          foreach ($n in 'Island', 'MusicWidget') { New-ItemProperty -Path 'HKCU:\Software\DesignThumbs' -Name $n -Value 1 -PropertyType DWord -Force | Out-Null }
+          $app = Start-Process $exe -PassThru; Start-Sleep 8
+          Start-Process $exe -ArgumentList '/quit'
+          if ($app.WaitForExit(8000)) { Write-Host 'ok: fechar com a ilha e a musica' } else { Write-Host '::error::o Vizu nao terminou de fechar em 8 s'; $failed = $true; Stacks 'Vizu' }
           Get-EventLog -LogName Application -Source 'Application Error' -Newest 5 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Vizu' } | ForEach-Object { Write-Host $_.Message }
           if ($failed) { exit 1 }

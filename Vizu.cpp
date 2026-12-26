@@ -13,6 +13,7 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <tlhelp32.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -45,7 +46,7 @@ using std::min; using std::max;
 using conv::SafeRelease; using conv::Lower;
 
 enum {
-    WM_LOADED = WM_APP + 1, WM_CONV_PROGRESS, WM_CONV_DONE, WM_OPEN_SETTINGS, WM_UPDATE_FOUND, WM_UPDATE_NONE, WM_UPDATE_READY, WM_OPEN_CLEAN,
+    WM_LOADED = WM_APP + 1, WM_CONV_PROGRESS, WM_CONV_DONE, WM_OPEN_SETTINGS, WM_UPDATE_FOUND, WM_UPDATE_NONE, WM_UPDATE_PROGRESS, WM_UPDATE_READY, WM_OPEN_CLEAN,
 };
 
 // ---------- configurações (HKCU\Software\DesignThumbs) ----------
@@ -1513,10 +1514,28 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                      : T(L"Não foi possível procurar atualização", L"Couldn't check for updates", L"No se pudo buscar actualización"),
                   std::wstring(T(L"Versão ", L"Version ", L"Versión ")) + upd::kVersion, 5000, wp ? 1 : 2);
         return 0;
+    case WM_UPDATE_PROGRESS: {
+        wchar_t t[64]; swprintf(t, 64, L"%ls · %u%%", g_release.tag.c_str(), (unsigned)wp);
+        g_toastDone = (UINT)wp; g_toastTotal = 100; g_toastText = t;
+        InvalidateRect(g_toastWnd, nullptr, FALSE);
+        return 0;
+    }
     case WM_UPDATE_READY: {
         auto* path = (std::wstring*)lp;
         if (path->empty()) ShowToast(T(L"Falha ao baixar a atualização", L"Update download failed", L"Error al descargar la actualización"), g_release.tag, 6000, 2);
-        else ShellExecuteW(nullptr, L"open", path->c_str(), L"/S /update", nullptr, SW_SHOWNORMAL); // modo silencioso
+        else if (wp) ShowToast(T(L"Não foi possível abrir o instalador", L"Couldn't open the installer", L"No se pudo abrir el instalador"), g_release.tag, 6000, 2);
+        else {
+            g_toastDone = g_toastTotal = 100;
+            ShowToast(T(L"Instalando a atualização…", L"Installing the update…", L"Instalando la actualización…"), T(L"O Vizu fecha e abre de novo sozinho", L"Vizu closes and reopens by itself", L"Vizu se cierra y se abre solo"), 0, 0);
+            // Fora da thread da tela: o antivírus pode segurar a abertura do instalador por vários segundos.
+            std::thread([file = *path, h] {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                const bool ok = (INT_PTR)ShellExecuteW(nullptr, L"open", file.c_str(), L"/S /update", nullptr, SW_SHOWNORMAL) > 32; // modo silencioso
+                CoUninitialize();
+                auto* p = ok ? nullptr : new std::wstring(file);
+                if (p && !PostMessage(h, WM_UPDATE_READY, 1, (LPARAM)p)) delete p;
+            }).detach();
+        }
         delete path;
         return 0;
     }
@@ -2803,7 +2822,7 @@ static LRESULT CALLBACK ToastProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             std::thread([url, sha, wnd] {
                 std::wstring path;
                 bool got = false;
-                try { got = upd::Download(url, &path, sha); } catch (...) { got = false; }
+                try { got = upd::Download(url, &path, sha, [wnd](int pct) { PostMessage(wnd, WM_UPDATE_PROGRESS, (WPARAM)pct, 0); }); } catch (...) { got = false; }
                 auto* p = new std::wstring(got ? path : L"");
                 if (!PostMessage(wnd, WM_UPDATE_READY, 0, (LPARAM)p)) delete p;
             }).detach();
@@ -5624,13 +5643,32 @@ static bool CallDll(const std::wstring& dll, const char* fn) {
     return ok;
 }
 
+// Fecha o Vizu instalado que está aberto. Até a 20.3.0, com a ilha ou o widget de música, ele parava no meio da saída e
+// continuava na memória: a versão nova não abria. Sem a janela principal, tudo já foi salvo, e o que sobrou pode ser encerrado.
 static void QuitRunning() {
     if (HWND w = FindRunning()) {
         DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
         HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
         PostMessage(w, WM_CLOSE, 0, 0);
-        if (p) { WaitForSingleObject(p, 4000); CloseHandle(p); }
+        if (p) {
+            for (int i = 0; i < 300 && IsWindow(w) && WaitForSingleObject(p, 100) == WAIT_TIMEOUT; ++i) {} // até 30 s: pode estar salvando uma gravação
+            WaitForSingleObject(p, 1500);
+            CloseHandle(p);
+        }
     }
+    const std::wstring exe = InstallDir() + L"\\Vizu.exe";
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W e = {sizeof(e)};
+    for (BOOL more = Process32FirstW(snap, &e); more; more = Process32NextW(snap, &e)) {
+        if (e.th32ProcessID == GetCurrentProcessId() || _wcsicmp(e.szExeFile, L"Vizu.exe")) continue;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, e.th32ProcessID);
+        if (!p) continue;
+        wchar_t path[MAX_PATH]; DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &n) && !_wcsicmp(path, exe.c_str())) { TerminateProcess(p, 0); WaitForSingleObject(p, 2000); }
+        CloseHandle(p);
+    }
+    CloseHandle(snap);
 }
 
 static void SetAutostart(bool on);
@@ -6111,5 +6149,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     UnhookWinEvent(g_selHook);
     DiscardDeviceResources();
     SafeRelease(g_dw); SafeRelease(g_d2d);
-    ExitProcess(0); // a thread de carregamento é encerrada junto
+    // Tudo já foi salvo no WM_DESTROY. ExitProcess mataria as outras threads e depois rodaria os destrutores globais:
+    // o do motor de música espera a thread dele, que já não existe, e o Vizu ficava travado na tela para sempre.
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
 }
