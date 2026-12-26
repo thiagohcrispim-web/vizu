@@ -68,6 +68,12 @@ jobs:
           g++ -std=c++20 -O1 -Wall -Wextra -o build/island-tests tests/island_tests.cpp
           timeout 60 build/island-tests
 
+      # Avisos do Claude Code: põe e tira os hooks sem mudar um byte do resto do settings.json da pessoa.
+      - name: Testar os avisos do Claude Code
+        run: |
+          g++ -std=c++20 -O1 -Wall -Wextra -o build/claude-tests tests/claude_tests.cpp
+          timeout 60 build/claude-tests
+
       # Gravar tela: relógio com pausa, áudio alinhado (silêncio do loopback), mixagem sem estouro, nome do arquivo.
       - name: Testar a gravação de tela
         run: |

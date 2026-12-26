@@ -49,6 +49,7 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Ilha | Blocos do Início | `IslandBlocks` | `kIsleBlk0` |
 | Ilha | Posição da ilha (arrastar grava as duas) | `IslandEdge` `IslandPos` | `kIsleEdge0` |
 | Ilha | Ocultar sozinha | `IslandHide` | `kTogIsleHide` |
+| Ilha | Avisos do Claude Code | (hooks no `settings.json` do Claude Code) | `kTogIsleClaude` |
 | Ilha | Tamanho da ilha | `IslandSize` | `kIsleSizeMinus` |
 | Ilha | Atividades ao vivo | `IslandLive` | `kTogIsleLive` |
 | Ilha | Receber arquivos | `IslandDrop` | `kTogIsleDrop` |

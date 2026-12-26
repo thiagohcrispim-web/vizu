@@ -294,6 +294,11 @@ static void IslandRender(bool force) {
             mid = pl->title.empty() ? MusicAppName(pl->app) : pl->title;
         }
     }
+    if (ClaudeNotice()) {
+        kind = kIsClaude;
+        mid = g_cln.needs ? T(L"Claude precisa de você", L"Claude needs you", L"Claude te necesita") : T(L"Claude terminou", L"Claude finished", L"Claude terminó");
+        right = g_cln.where.size() > 16 ? g_cln.where.substr(0, 15) + L"…" : g_cln.where;
+    }
     if (kind == kIsClock) {
         swprintf(b, 64, L"%02d:%02d", now.wHour, now.wMinute); mid = b;
         right = DayShort(now.wDayOfWeek) + L" " + std::to_wstring(now.wDay);
@@ -312,7 +317,7 @@ static void IslandRender(bool force) {
     const bool big = st != 0;
     const float dropW = n.open ? openW : min(g_isf.can == 2 ? 600.0f : 440.0f, maxW), dropH = n.open ? openH : 166.0f; // já aberta: não encolhe, senão o cursor ficaria de fora
     const float ds = red ? 0.0f : big ? 480.0f : 300.0f; const int cv_ = big ? IsTween::Spring : IsTween::Out;
-    const float w = n.w.Get(st == 2 ? dropW : n.open ? openW : kind == kIsClock ? 184.0f : 272.0f, n.an.now, ds, cv_, 0, &moving) * s;
+    const float w = n.w.Get(st == 2 ? dropW : n.open ? openW : kind == kIsClock ? 184.0f : kind == kIsClaude ? 340.0f : 272.0f, n.an.now, ds, cv_, 0, &moving) * s;
     const float h = n.h.Get(st == 2 ? dropH : n.open ? openH : 34.0f, n.an.now, ds, cv_, 0, &moving) * s;
     const float rad = min(h / 2, n.rad.Get(big ? 30.0f : pill ? 17.0f : 15.0f, n.an.now, ds, IsTween::Out, 0, &moving) * s);
     float lay[3]; // a camada que sai esmaece em 120 ms; a que entra, em 240 ms, depois de 90
@@ -447,6 +452,10 @@ static void IslandRender(bool force) {
         D2D1_RECT_F q = D2D1::RectF(x0, cy - 11 * s, x0 + 22 * s, cy + 11 * s);
         MusicCover(p, *pl, q, 4.8f * s, ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.12f * in), text, in);
         x0 += 22 * s;
+    } else if (kind == kIsClaude) {
+        D2D1_COLOR_F brand = ui::Rgba(0xD97757); brand.a *= in;
+        NotchLogo(rt, 0, D2D1::Point2F(x0 + 8.5f * s, cy), 16 * s, brand);
+        x0 += 17 * s;
     } else if (kind == kIsRec) { // bolinha vermelha; pausada, só o contorno
         const D2D1_RECT_F q = D2D1::RectF(x0 + 2 * s, cy - 5 * s, x0 + 12 * s, cy + 5 * s);
         D2D1_COLOR_F red_ = ui::Rgba(0xE5372B); red_.a *= in;
@@ -561,6 +570,7 @@ static void IslandPeek(int ms) { // mostra a ilha escondida por um instante
     IslandRender(true);
     SetTimer(g_is.wnd, 7, ms, nullptr);
 }
+static void IslandAlert(int ms) { IslandEach([&] { if (IslandHides()) IslandPeek(ms); else IslandRender(true); }); }
 static void IslandSetOpen(bool open, int tab) { // tab: aba em que abre (-1: a última)
     Island& n = g_is;
     if (!n.wnd || n.hidden || n.open == open) return;
@@ -568,6 +578,7 @@ static void IslandSetOpen(bool open, int tab) { // tab: aba em que abre (-1: a �
     n.open = open; n.near_ = n.arming = false; n.keep = {};
     n.hot = n.press = 0;
     if (open) {
+        g_cln.until = 0; // o aviso foi visto
         if (tab >= 0) n.tab = tab; else if (!IslandTabOn(n.tab)) n.tab = IslandTabFirst();
         SYSTEMTIME t; GetLocalTime(&t);
         n.day = (DayOfWeek(t) + 6) % 7; // hoje

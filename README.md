@@ -124,6 +124,9 @@ e dos programas que você escolher. Dá para apagar um item ou tudo.
 O **Google Agenda** (desligado até você conectar, em Configurações › Relógio e Agenda) baixa a sua agenda pelo link iCal que você colar,
 só por https e só leitura, a cada 15 minutos. O link vale como senha: ele e a última cópia ficam cifrados com a DPAPI neste PC e nunca
 entram no log, nos relatórios nem no histórico da área de transferência. Desconectar apaga os dois.
+Os **avisos do Claude Code** (desligados por padrão, em Configurações › Ilha) acrescentam dois hooks oficiais (`Stop` e `Notification`) ao
+`settings.json` do Claude Code e mostram o trecho exato antes. O Vizu usa só o evento e o nome da pasta do projeto, para mostrar na ilha:
+nada é guardado nem enviado. Desligar, redefinir os ajustes ou desinstalar o Vizu tira só esse trecho.
 A política de privacidade do GitHub se aplica à consulta de atualização:
 https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 

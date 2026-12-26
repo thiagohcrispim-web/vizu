@@ -32,6 +32,7 @@
 #include "ColorInfo.h"
 #include "Rain.inc.h"
 #include "ClipStore.h"
+#include "ClaudeHook.h"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -786,6 +787,7 @@ static void CopyImage() {
 static std::vector<std::wstring> g_convFiles;
 static bool g_converting;
 static void IslandRenderAll(); // Island.inc.h: a ilha mostra a conversão
+static void ClaudeArrived(const COPYDATASTRUCT* c); // ClaudeUi.inc.h
 static std::wstring g_toastTitle, g_toastText;
 static int g_toastState;           // 0 convertendo, 1 pronto, 2 erro
 static std::wstring g_toastLog;    // detalhes do último erro de conversão
@@ -1491,6 +1493,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_OPEN_SETTINGS: OpenSettings(); return 0;
     case WM_OPEN_CLEAN: OpenCleanWindow(); return 0;
+    case WM_COPYDATA: ClaudeArrived((const COPYDATASTRUCT*)lp); return TRUE;
     case WM_TRAY:
         if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT) ShowTrayMenu();
         return 0;
@@ -2909,7 +2912,7 @@ enum { kTogSpace = 1, kTogAlt, kDelayMinus, kDelayPlus, kDpi72, kDpi300, kPdfSma
        kWcOn, kWcFont, kWcCol0, kWcCol1, kWcCol2, kWcColMinus, kWcColPlus, kWcOpMinus, kWcOpPlus, kWcSizeMinus, kWcSizePlus, kWcGlass,
        kCalOn, kCalBox, kCalOpMinus, kCalOpPlus, kCalNum, kCalReset, kTutOpen,
        kTogIsle, kIsleForm0, kIsleForm1, kIsleOpen0, kIsleOpen1, kIsleSizeMinus, kIsleSizePlus, kTogIsleLive, kTogIsleDrop, kIsleMon0, kIsleMon1, kIsleMon2, kIsleMon3, kIsleSpeed0, kIsleSpeed1, kIsleSpeed2,
-       kIsleTab0, kIsleTab1, kIsleTab2, kIsleTab3, kIsleTab4, kIsleBlk0, kIsleBlk1, kIsleBlk2, kIsleBlk3, kIsleBlk4, kIsleBlk5, kIsleEdge0, kIsleEdge1, kIsleEdge2, kIsleEdge3, kTogIsleHide, // ilha
+       kIsleTab0, kIsleTab1, kIsleTab2, kIsleTab3, kIsleTab4, kIsleBlk0, kIsleBlk1, kIsleBlk2, kIsleBlk3, kIsleBlk4, kIsleBlk5, kIsleEdge0, kIsleEdge1, kIsleEdge2, kIsleEdge3, kTogIsleHide, kTogIsleClaude, kClaudeYes, // ilha
        // v20: barra lateral, busca, Teclado e confirmação de desinstalar
        kNav0, kNav7 = kNav0 + 7, kNavToggle, kSearchBox, kKeysReset, kUninstYes, kUninstNo, kSearch0, kSearchLast = kSearch0 + 63,
        kNavBack, kNavFwd, kBtnMax, kAnim0, kAnim1, kAnim2, kBtnReset, kResetYes, // voltar, avançar, maximizar, velocidade da animação e Redefinir ajustes
@@ -2924,8 +2927,8 @@ static std::vector<std::wstring> FolderList();
 static std::wstring FolderListPath(bool create);
 static void CheckForUpdates(bool manual);
 
-static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Histórico da área de transferência (desligado por padrão): se você ligar, até 200 itens ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, só para o seu usuário do Windows. Não entra o que o programa de origem marca como privado, nem o que vem de KeePass, KeePassXC, 1Password, Bitwarden e dos programas que você escolher. Dá para apagar um item ou tudo.\n• Google Agenda (só se você conectar): o Vizu baixa a sua agenda do Google pelo link iCal que você colar, por https, a cada 15 minutos. O link e a última cópia ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\google-agenda. Só leitura: nada é enviado nem mudado no Google. O link nunca entra no log, nos relatórios nem no histórico da área de transferência. Desconectar apaga os dois.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
-static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Clipboard history (off by default): if you turn it on, up to 200 items are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, for your Windows user only. Content flagged as private by the source program is skipped, and so is anything from KeePass, KeePassXC, 1Password, Bitwarden and programs you choose. You can delete one item or everything.\n• Google Calendar (only if you connect it): Vizu downloads your Google calendar through the iCal link you paste, over https, every 15 minutes. The link and the last copy are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\google-agenda. Read only: nothing is sent to or changed in Google. The link never goes into the log, the reports or the clipboard history. Disconnecting deletes both.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
+static const wchar_t* kTerms = L"Termos de uso\n1. O Vizu é um programa da CrispyPixel. Ao instalar ou usar, você concorda com estes termos. Se não concordar, desinstale.\n2. Você pode usar o Vizu em quantos computadores quiser, para uso pessoal ou profissional. Não é permitido vender, alugar, redistribuir modificado ou se apresentar como autor do programa.\n3. O Vizu é fornecido \"como está\". Fazemos o possível para que funcione bem, mas não garantimos que estará livre de erros ou que servirá para um fim específico.\n4. Seus arquivos são responsabilidade sua. Conversões criam arquivos novos e não sobrescrevem os originais; a Limpeza move itens para a Lixeira ou apaga temporários que você escolheu. Mantenha cópias de segurança do que for importante.\n5. Na extensão permitida pela lei, a CrispyPixel não responde por perdas de dados, lucros cessantes, prazos perdidos ou danos indiretos decorrentes do uso ou da impossibilidade de uso do Vizu.\n6. Marcas citadas (Adobe, Photoshop, Illustrator, InDesign, CorelDRAW, Windows e outras) pertencem a seus donos. O Vizu não é afiliado a elas. Componentes de código aberto seguem suas próprias licenças.\n7. Os termos podem mudar em versões novas; a versão em vigor é sempre a que aparece aqui.\n\nPrivacidade\n• Seus arquivos nunca saem do computador. Prévias, miniaturas, conversões, OCR e Limpeza acontecem só no seu PC.\n• Histórico da área de transferência (desligado por padrão): se você ligar, até 200 itens ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, só para o seu usuário do Windows. Não entra o que o programa de origem marca como privado, nem o que vem de KeePass, KeePassXC, 1Password, Bitwarden e dos programas que você escolher. Dá para apagar um item ou tudo.\n• Google Agenda (só se você conectar): o Vizu baixa a sua agenda do Google pelo link iCal que você colar, por https, a cada 15 minutos. O link e a última cópia ficam cifrados em %LOCALAPPDATA%\\DesignThumbs\\google-agenda. Só leitura: nada é enviado nem mudado no Google. O link nunca entra no log, nos relatórios nem no histórico da área de transferência. Desconectar apaga os dois.\n• Avisos do Claude Code (desligados por padrão): se você ligar, o Vizu acrescenta dois hooks oficiais ao settings.json do Claude Code e mostra o trecho antes. Do que o Claude Code manda, usa só o evento (terminou ou precisa de resposta) e o nome da pasta do projeto, para mostrar na ilha: nada é guardado nem enviado. Desligar, redefinir ou desinstalar tira só esse trecho.\n• Relatórios de erro anônimos (ligados por padrão; desligue em Configurações › Sistema): quando algo falha, o Vizu envia versão do Vizu e do Windows, escala da tela, tema, idioma, edição, recursos ligados, onde e qual foi o erro, o resultado do autoteste e um número aleatório da instalação. Nunca envia nomes de arquivo, pastas, conteúdo, nome de usuário ou do computador.\n• Para que servem: só para encontrar e corrigir defeitos. Não vendemos, não usamos para publicidade e não juntamos com outros dados.\n• Onde ficam: o relatório passa por um servidor da Cloudflare, que apaga caminhos e e-mails por segurança, e vira uma issue pública no repositório do Vizu no GitHub (github.com/thiagohcrispim-web/vizu). Por isso ele não contém nada que identifique você.\n• O registro local de erros fica em %LOCALAPPDATA%\\DesignThumbs\\erros.log e você pode apagá-lo quando quiser.\n• Atualizações: o Vizu consulta o GitHub para saber se há versão nova; essa consulta não envia dados seus.\n• Seus direitos (LGPD): você pode desligar o envio a qualquer momento e pedir a remoção de um relatório pelo GitHub do Vizu.";
+static const wchar_t* kTermsEn = L"Terms of use\n1. Vizu is made by CrispyPixel. By installing or using it you agree to these terms. If you don't agree, uninstall it.\n2. You may use Vizu on as many computers as you like, for personal or professional work. You may not sell, rent, redistribute modified copies or claim authorship.\n3. Vizu is provided \"as is\", without warranty that it is error-free or fit for a particular purpose.\n4. Your files are your responsibility. Conversions create new files and never overwrite originals; Cleanup moves items to the Recycle Bin or deletes temporary files you chose. Keep backups of anything important.\n5. To the extent permitted by law, CrispyPixel is not liable for data loss, lost profits, missed deadlines or indirect damages arising from using or being unable to use Vizu.\n6. Trademarks mentioned belong to their owners; Vizu is not affiliated with them. Open-source components keep their own licenses.\n7. These terms may change in new versions; the one shown here is the one in force.\n\nPrivacy\n• Your files never leave your computer.\n• Clipboard history (off by default): if you turn it on, up to 200 items are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\area-de-transferencia, for your Windows user only. Content flagged as private by the source program is skipped, and so is anything from KeePass, KeePassXC, 1Password, Bitwarden and programs you choose. You can delete one item or everything.\n• Google Calendar (only if you connect it): Vizu downloads your Google calendar through the iCal link you paste, over https, every 15 minutes. The link and the last copy are kept encrypted in %LOCALAPPDATA%\\DesignThumbs\\google-agenda. Read only: nothing is sent to or changed in Google. The link never goes into the log, the reports or the clipboard history. Disconnecting deletes both.\n• Claude Code alerts (off by default): if you turn them on, Vizu adds two official hooks to Claude Code's settings.json and shows them first. From what Claude Code sends, it uses only the event (finished or needs an answer) and the project folder name, to show on the island: nothing is stored or sent. Turning off, resetting or uninstalling removes only that part.\n• Anonymous error reports (on by default; turn off in Settings › System): Vizu and Windows version, display scale, theme, language, edition, features in use, where and what failed, the self-test result and a random install number. Never file names, folders, contents, user or computer names.\n• Used only to find and fix bugs. Never sold or used for ads.\n• Reports pass through a Cloudflare server, which strips paths and e-mails, and become public issues in Vizu's GitHub repository (github.com/thiagohcrispim-web/vizu), so they contain nothing that identifies you.\n• The local log is %LOCALAPPDATA%\\DesignThumbs\\erros.log; delete it whenever you like.\n• You can turn sending off at any time and ask for a report to be removed through Vizu's GitHub.";
 
 static const wchar_t* kAbout =
     L"O Vizu ensina o Explorer a entender arquivos de design e fotografia: miniaturas e painel de visualização (Alt+P) "
@@ -2988,8 +2991,8 @@ static std::wstring g_setQuery;      // texto da busca
 static bool g_searchFocus;           // o campo de busca recebe as teclas
 static double g_savedT = -1e9;       // quando o aviso "Salvo" caiu
 static std::wstring g_savedText;
-enum { kAskNone, kAskUninst, kAskReset };
-static int g_ask;                    // confirmação aberta: "Desinstalar o Vizu?" ou "Redefinir ajustes?"
+enum { kAskNone, kAskUninst, kAskReset, kAskClaude };
+static int g_ask;                    // confirmação aberta: "Desinstalar o Vizu?", "Redefinir ajustes?" ou avisos do Claude Code
 static int g_askFrom;                // controle que tinha o foco antes dela
 struct SetHist { int nav, page; float scroll; };
 static std::vector<SetHist> g_hist;  // páginas visitadas (voltar e avançar)
@@ -3490,6 +3493,20 @@ static void SettingsActionImpl(int id) {
     case kIsleEdge0: case kIsleEdge1: case kIsleEdge2: case kIsleEdge3: IslandPlaceSave({id - kIsleEdge0, 500}); IslandEach([] { if (IslandHides()) IslandPeek(2500); else IslandRender(true); }); NotchRender(); return;
     case kTogIsleHide: WriteDword(L"IslandHide", !IslandHides()); IslandEach([] { if (IslandHides()) IslandPeek(2500); else IslandRender(true); }); return;
     case kIsleOpen0: case kIsleOpen1: WriteDword(L"IslandOpen", (DWORD)(id - kIsleOpen0)); return;
+    case kTogIsleClaude: // ligar mostra antes o que muda no settings.json; desligar tira só o trecho do Vizu
+        g_clh.at = 0;
+        if (ClaudeOn()) SetToast(ClaudeUndo() ? T(L"Removido do Claude Code", L"Removed from Claude Code", L"Quitado de Claude Code") : T(L"Não foi possível alterar o settings.json", L"Couldn't change settings.json", L"No se pudo cambiar settings.json"));
+        else if (ClaudePlan()) SettingsAsk(kAskClaude);
+        else SetToast(T(L"O settings.json tem um erro. Nada foi alterado", L"settings.json has an error. Nothing was changed", L"settings.json tiene un error. No se cambió nada"));
+        return;
+    case kClaudeYes: {
+        SettingsAsk(kAskNone);
+        const int r = ClaudeApply();
+        SetToast(r == kClOk ? T(L"Avisos do Claude Code ligados", L"Claude Code alerts on", L"Avisos de Claude Code activados")
+               : r == kClChanged ? T(L"O arquivo mudou agora há pouco. Tente de novo", L"The file just changed. Try again", L"El archivo acaba de cambiar. Inténtalo de nuevo")
+               : T(L"Não foi possível alterar o settings.json", L"Couldn't change settings.json", L"No se pudo cambiar settings.json"));
+        return;
+    }
     case kTogIsleDrop: WriteDword(L"IslandDrop", !IslandReceives()); return;
     case kTogIsleLive: WriteDword(L"IslandLive", !IslandLive()); IslandSync(); return;
     case kIsleMon0: case kIsleMon1: case kIsleMon2: case kIsleMon3: IslandMonToggle(id - kIsleMon0); IslandSync(); return;
@@ -3617,7 +3634,7 @@ static bool SilentAction(int id) {
     if (id >= kTip0 && id <= kTipLast) return true; // dica: não faz nada
     if ((id >= kHkRest0 && id <= kHkRestLast) || (id >= kWSel0 && id <= kWSelLast) || GlobalKeyIndex(id) >= 0) return true; // restaurar tem o próprio aviso
     switch (id) {
-    case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kBtnReset: case kResetYes: case kNavBack: case kNavFwd: case kBtnMax: case kLinkAbout: case kLinkThanks: case kLinkTerms:
+    case kTogIsleClaude: case kClaudeYes: case kNavToggle: case kSearchBox: case kKeysReset: case kUninstYes: case kUninstNo: case kBtnUninstall: case kBtnReset: case kResetYes: case kNavBack: case kNavFwd: case kBtnMax: case kLinkAbout: case kLinkThanks: case kLinkTerms:
     case kBack: case kBtnClose: case kTutOpen: case kClOpen: case kRecOpen: case kClipOpen: case kClipApps: case kGcLink: case kGcNow: case kGcOff: case kBtnFolder: case kBtnFolders:
     case kBtnQuit: case kInspect: case kChatEdit: case kOcrLang: case kAiPreview: case kTheftHist: case kBtnUpdate: case kBtnLiteUpgrade: case kSte:
     case kPrimao: case kAiInstall: case kUiFont: case kClockFont: case kWcFont: case kWcCol0: case kWcCol1: case kWcCol2: case kCalBox: case kCalNum:
@@ -3696,6 +3713,7 @@ static std::vector<SIdx> SearchIndex() {
         {kPgRelogio, T(L"Foco (Pomodoro)", L"Focus (Pomodoro)", L"Foco (Pomodoro)"), nullptr},
         {kPgIsle, T(L"Mostrar a ilha", L"Show the island", L"Mostrar la isla"), nullptr},
         {kPgIsle, T(L"Posição da ilha", L"Island position", L"Posición de la isla"), nullptr},
+        {kPgIsle, T(L"Avisos do Claude Code", L"Claude Code alerts", L"Avisos de Claude Code"), nullptr},
         {kPgIsle, T(L"Ocultar a ilha sozinha", L"Auto-hide the island", L"Ocultar la isla automáticamente"), nullptr},
         {kPgIsle, T(L"Formato da ilha", L"Island shape", L"Forma de la isla"), nullptr},
         {kPgIsle, T(L"Abrir a ilha", L"Open the island", L"Abrir la isla"), nullptr},
@@ -4545,6 +4563,7 @@ static void PaintSettings(HWND h) {
 
     rows = {
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Atividade ao vivo", L"Live activity", L"Actividad en vivo"), T(L"Fechada, a ilha mostra gravação, conversão, foco, compromisso ou música, nessa ordem", L"When closed, the island shows recording, conversion, focus, appointment or music, in that order", L"Cerrada, la isla muestra grabación, conversión, foco, cita o música, en ese orden")); rtoggle(kTogIsleLive, r, IslandLive()); }}),
+        dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Avisos do Claude Code", L"Claude Code alerts", L"Avisos de Claude Code"), T(L"Avisa quando ele termina ou precisa de resposta. Antes de ligar, mostra o que muda no Claude Code", L"Tells you when it finishes or needs an answer. Before turning on, shows what changes in Claude Code", L"Avisa cuando termina o necesita una respuesta. Antes de activar, muestra qué cambia en Claude Code")); rtoggle(kTogIsleClaude, r, ClaudeOn()); }}),
         dep(isle, {SH, 0, [&](D2D1_RECT_F r) { rlabel(r, T(L"Receber arquivos arrastados", L"Receive dragged files", L"Recibir archivos arrastrados"), T(L"Leve um arquivo até a ilha para guardar ou converter", L"Drag a file onto the island to save or convert it", L"Lleva un archivo hasta la isla para guardarlo o convertirlo")); rtoggle(kTogIsleDrop, r, IslandReceives()); }}),
     };
     drawSection(T(L"Comportamento", L"Behavior", L"Comportamiento"), rows);
@@ -4918,14 +4937,28 @@ static void PaintSettings(HWND h) {
     }
     // ---------- confirmação "Desinstalar o Vizu?" ou "Redefinir ajustes?" ----------
     if (g_ask) {
-        const bool rst = g_ask == kAskReset; const int kYes = rst ? kResetYes : kUninstYes;
+        const bool rst = g_ask == kAskReset, cla = g_ask == kAskClaude; const int kYes = cla ? kClaudeYes : rst ? kResetYes : kUninstYes;
         g_setHits.clear(); g_setFocs.clear(); // só os dois botões respondem
         p.Fill(D2D1::RectF(0, 0, sz.width, sz.height), 0, ui::Rgba(0x050608, 0.6f));
-        float dw = min(420 * s, sz.width - 32 * s), dh = (rst ? 226 : 200) * s, cx = sz.width / 2, cy = sz.height / 2;
+        float dw = min((cla ? 640 : 420) * s, sz.width - 32 * s), dh = (rst ? 226 : 200) * s;
+        std::wstring intro, code; float introH = 0, codeH = 0;
+        if (cla) { // o arquivo, o trecho exato e como desfazer
+            intro = std::wstring(T(L"Este trecho entra em ", L"This goes into ", L"Este fragmento entra en ")) + ClaudeSettings() + T(L". O resto do arquivo não muda. Desligar aqui, redefinir os ajustes ou desinstalar o Vizu tira só ele.", L". The rest of the file stays the same. Turning this off, resetting settings or uninstalling Vizu removes only this.", L". El resto del archivo no cambia. Desactivarlo aquí, restablecer los ajustes o desinstalar Vizu quita solo esto.");
+            code = ClaudeWide(g_clh.shown);
+            introH = p.Paragraph(intro, 0, 0, dw - 64 * s, 14, ui::Rgba(0xBCC2CC), false);
+            codeH = p.Paragraph(code, 0, 0, dw - 92 * s, 12, ui::Rgba(0xE6E8EC), false);
+            dh = 70 * s + introH + 16 * s + codeH + 24 * s + 20 * s + 64 * s;
+        }
+        const float cx = sz.width / 2, cy = sz.height / 2;
         D2D1_RECT_F d = D2D1::RectF(cx - dw / 2, cy - dh / 2, cx + dw / 2, cy + dh / 2);
         p.Fill(d, 20 * s, ui::Rgba(0x202329)); p.Stroke(d, 20 * s, ui::Rgba(0xFFFFFF, 0.14f), 1 * s);
-        p.Text(rst ? T(L"Redefinir ajustes?", L"Reset settings?", L"¿Restablecer ajustes?") : T(L"Desinstalar o Vizu?", L"Uninstall Vizu?", L"¿Desinstalar Vizu?"), D2D1::RectF(d.left + 32 * s, d.top + 32 * s, d.right - 32 * s, d.top + 60 * s), 22, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        p.Paragraph(rst ? T(L"Tudo volta ao padrão e o Vizu reinicia. Sua agenda, os arquivos da ilha, o idioma e os programas do menu do Alt continuam.",
+        p.Text(cla ? T(L"Ligar os avisos do Claude Code?", L"Turn on Claude Code alerts?", L"¿Activar los avisos de Claude Code?") : rst ? T(L"Redefinir ajustes?", L"Reset settings?", L"¿Restablecer ajustes?") : T(L"Desinstalar o Vizu?", L"Uninstall Vizu?", L"¿Desinstalar Vizu?"), D2D1::RectF(d.left + 32 * s, d.top + 32 * s, d.right - 32 * s, d.top + 60 * s), 22, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        if (cla) {
+            p.Paragraph(intro, d.left + 32 * s, d.top + 70 * s, dw - 64 * s, 14, ui::Rgba(0xBCC2CC));
+            const float y = d.top + 70 * s + introH + 16 * s;
+            p.Fill(D2D1::RectF(d.left + 32 * s, y, d.right - 32 * s, y + codeH + 24 * s), 12 * s, ui::Rgba(0x000000, 0.32f));
+            p.Paragraph(code, d.left + 46 * s, y + 12 * s, dw - 92 * s, 12, ui::Rgba(0xE6E8EC));
+        } else p.Paragraph(rst ? T(L"Tudo volta ao padrão e o Vizu reinicia. Sua agenda, os arquivos da ilha, o idioma e os programas do menu do Alt continuam.",
                             L"Everything returns to the defaults and Vizu restarts. Your agenda, island files, language and Alt menu programs stay.",
                             L"Todo vuelve al estándar y Vizu se reinicia. Tu agenda, los archivos de la isla, el idioma y los programas del menú de Alt se quedan.") :
                     T(L"Seus ajustes e atalhos serão apagados. Isso não pode ser desfeito.", L"Your settings and shortcuts will be erased. This can't be undone.", L"Tus ajustes y atajos se borrarán. Esto no se puede deshacer."),
@@ -4935,8 +4968,8 @@ static void PaintSettings(HWND h) {
         bool hn = hit(kUninstNo, no), hy = hit(kYes, yes);
         p.Fill(no, 10 * s, ui::Rgba(0xFFFFFF, hn ? 0.18f : 0.12f));
         p.Text(T(L"Cancelar", L"Cancel", L"Cancelar"), no, 14, ui::Rgba(0xFFFFFF), DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
-        p.Fill(yes, 10 * s, ui::Rgba(hy ? 0xFF8A80 : 0xFF6B5E));
-        p.Text(rst ? T(L"Redefinir", L"Reset", L"Restablecer") : T(L"Desinstalar", L"Uninstall", L"Desinstalar"), yes, 14, ui::Rgba(0x000000), DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+        p.Fill(yes, 10 * s, cla ? ui::Rgba(0xFFFFFF, hy ? 1.0f : 0.9f) : ui::Rgba(hy ? 0xFF8A80 : 0xFF6B5E));
+        p.Text(cla ? T(L"Ligar", L"Turn on", L"Activar") : rst ? T(L"Redefinir", L"Reset", L"Restablecer") : T(L"Desinstalar", L"Uninstall", L"Desinstalar"), yes, 14, ui::Rgba(0x000000), DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
         ringRad = 0;
         if (g_setFocus == kUninstNo || g_setFocus == kYes) { D2D1_RECT_F f = g_setFocus == kUninstNo ? no : yes;
             p.Stroke(D2D1::RectF(f.left - 4 * s, f.top - 4 * s, f.right + 4 * s, f.bottom + 4 * s), 14 * s, ui::Rgba(0xFFFFFF), 2 * s); }
@@ -5724,6 +5757,7 @@ static int Uninstall(bool silent, bool ask) {
     CallDll(dir + L"\\DesignThumbs.dll", "DllUnregisterServer");
     vbundle::Cleanup(dir, true);
     RegDeleteTreeW(HKEY_CURRENT_USER, kUninstKey);
+    ClaudeUndo(); // sem isto o Claude Code chamaria um programa que não existe mais
     // Arquivos em uso (a DLL no Explorer e este EXE) vão para a pasta temporária; a pasta do programa some.
     wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
     for (const wchar_t* f : {L"DesignThumbs.dll", L"Vizu.exe"}) {
@@ -5887,6 +5921,7 @@ static void ResetSettings() {
         L"DiskWidget", L"DiskWidgetX", L"DiskWidgetY", L"DiskLimit", L"DiskWarn", L"DiskAll", L"PerfWidget", L"PerfWidgetX", L"PerfWidgetY", L"PerfDocked", L"PerfDockX",
         L"BatWidget", L"BatWidgetX", L"BatWidgetY", L"BatDocked", L"BatDockX", L"MusicWidget", L"MusicWidgetX", L"MusicWidgetY", L"MusicDocked", L"MusicDockX", L"MusicCompact",
         L"AiWidget", L"AiEdge", L"AiPos", L"AiMonX", L"AiMonY", L"AiSize", L"AiShow", L"AiShowLeft", L"AiWarn", L"AiCrit", L"AiWeekRing", L"AiHideFull", L"AiResetNotify", L"AiResetSound"};
+    ClaudeUndo();
     for (const wchar_t* k : keys) RegDeleteKeyValueW(HKEY_CURRENT_USER, kCfgKey, k);
     WriteDword(L"SettingsPreset", kPresetPendingDesign); // como numa instalação nova: LoadPreset aplica o estilo Designer
 }
@@ -5899,6 +5934,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     std::set_terminate([] { WriteCrashLog("terminate", 0, nullptr); TerminateProcess(GetCurrentProcess(), 3); });
     i18n::Load();
     std::wstring args = cmd ? cmd : L"";
+    if (args == L"/claude-aviso") return ClaudeHookRun(); // hook do Claude Code (ClaudeUi.inc.h)
     if (args.find(L"/autostart") != std::wstring::npos || args.find(L"/noautostart") != std::wstring::npos) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         bool on = args.find(L"/noautostart") == std::wstring::npos;
