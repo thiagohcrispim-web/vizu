@@ -8,6 +8,7 @@ enum { kEdgeRight, kEdgeLeft, kEdgeTop, kEdgeBottom };
 static void NotchSetTimer(HWND h, bool visible);
 static bool IslandOnMonitor(HMONITOR m); // Island.inc.h
 static int IslandSize();
+static bool IslandInWay(int edge, LONG lo, LONG hi, LONG rail, float s, LONG* c);
 struct Notch {
     HWND wnd = nullptr;
     int edge = kEdgeRight;
@@ -305,17 +306,17 @@ static void NotchRender() {
     // posição: encostado na borda da área de trabalho, centrado em `pos`
     RECT wk = NotchWork();
     LONG px, py;
+    const HMONITOR mon = MonitorFromPoint(n.mon, MONITOR_DEFAULTTOPRIMARY);
     if (vert) {
-        LONG c = max(wk.top + (LONG)(railH / 2), min(wk.bottom - (LONG)(railH / 2), n.pos));
+        LONG c = n.pos;
+        if (IslandOnMonitor(mon)) IslandInWay(n.edge == kEdgeRight ? 3 : 2, wk.top, wk.bottom, (LONG)railH, s, &c);
+        c = max(wk.top + (LONG)(railH / 2), min(wk.bottom - (LONG)(railH / 2), c));
         py = c - (LONG)(H / 2);
         py = max((LONG)wk.top, min(wk.bottom - (LONG)Ht, py));
         px = n.edge == kEdgeRight ? wk.right - (LONG)Wt : wk.left;
     } else {
-        LONG c = n.pos, mid = (wk.left + wk.right) / 2;
-        if (n.edge == kEdgeTop && IslandOnMonitor(MonitorFromPoint(n.mon, MONITOR_DEFAULTTOPRIMARY))) { // não cobre a ilha: vai para o lado mais perto
-            LONG far_ = (LONG)(railW / 2 + 160 * s * IslandSize() / 100);
-            if (labs(c - mid) < far_) c = c < mid ? mid - far_ : mid + far_;
-        }
+        LONG c = n.pos;
+        if (IslandOnMonitor(mon)) IslandInWay(n.edge == kEdgeTop ? 0 : 1, wk.left, wk.right, (LONG)railW, s, &c);
         c = max(wk.left + (LONG)(railW / 2), min(wk.right - (LONG)(railW / 2), c));
         px = c - (LONG)(W / 2);
         px = max((LONG)wk.left, min(wk.right - (LONG)Wt, px));

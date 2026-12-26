@@ -240,8 +240,8 @@ class IslandDrop : public IDropTarget {
     Island* isle_; // a ilha deste monitor
     IDropTargetHelper* help_ = nullptr; // a imagem do arquivo que segue o cursor
     int zoneAt(POINTL q) {
-        RECT r; GetWindowRect(g_is.wnd, &r);
-        return q.x < (r.left + r.right) / 2 || !g_isf.convertible ? 1 : 2; // a janela é centrada na ilha
+        const RECT& r = g_is.body;
+        return q.x < (r.left + r.right) / 2 || !g_isf.convertible ? 1 : 2;
     }
     DWORD over(POINTL q, DWORD allowed) { // só copiar ou atalho: nunca "mover", que faria a origem apagar o arquivo
         const int z = g_isf.over.empty() ? 0 : zoneAt(q);
