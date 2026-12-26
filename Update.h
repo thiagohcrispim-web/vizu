@@ -4,11 +4,12 @@
 #include <winhttp.h>
 #include <urlmon.h>
 #include "VectorBundle.h"
+#include <functional>
 #include <string>
 
 namespace upd {
 
-static const wchar_t* kVersion = L"20.3.0";
+static const wchar_t* kVersion = L"20.3.1";
 // Arquivo no próprio repositório com a versão, o link do instalador e o SHA-256 dele.
 static const wchar_t* kLatestJson = L"/thiagohcrispim-web/vizu/main/latest.json";
 
@@ -71,8 +72,31 @@ inline bool Latest(Release* out) {
     return !ver.empty() && !link.empty() && out->sha256.size() == 64;
 }
 
+// Andamento do download, de 0 a 100. Só OnProgress interessa; o resto da interface é obrigatório.
+struct Percent : IBindStatusCallback {
+    std::function<void(int)> tell; int last = -1;
+    STDMETHODIMP QueryInterface(REFIID id, void** p) override {
+        if (id == IID_IUnknown || id == IID_IBindStatusCallback) { *p = static_cast<IBindStatusCallback*>(this); return S_OK; }
+        *p = nullptr; return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 1; } // vive na pilha de Download, que só volta no fim
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP OnStartBinding(DWORD, IBinding*) override { return S_OK; }
+    STDMETHODIMP GetPriority(LONG*) override { return E_NOTIMPL; }
+    STDMETHODIMP OnLowResource(DWORD) override { return S_OK; }
+    STDMETHODIMP OnProgress(ULONG got, ULONG total, ULONG, LPCWSTR) override {
+        const int pct = total ? (int)(100ull * got / total) : 0;
+        if (total && pct <= 100 && pct != last) tell(last = pct);
+        return S_OK;
+    }
+    STDMETHODIMP OnStopBinding(HRESULT, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP GetBindInfo(DWORD*, BINDINFO*) override { return E_NOTIMPL; }
+    STDMETHODIMP OnDataAvailable(DWORD, DWORD, FORMATETC*, STGMEDIUM*) override { return S_OK; }
+    STDMETHODIMP OnObjectAvailable(REFIID, IUnknown*) override { return S_OK; }
+};
+
 // Baixa o instalador para a pasta temporária.
-inline bool Download(const std::wstring& url, std::wstring* path, const std::string& sha256) {
+inline bool Download(const std::wstring& url, std::wstring* path, const std::string& sha256, const std::function<void(int)>& tell) {
     wchar_t tmp[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, tmp)) return false;
     // O arquivo recebe o nome da release (Vizu_Setup_9.8.11_x64.exe), só com caracteres seguros.
@@ -81,7 +105,8 @@ inline bool Download(const std::wstring& url, std::wstring* path, const std::str
     if (name.empty() || name.size() > 100) name = L"Vizu_Setup.exe";
     *path = std::wstring(tmp) + name;
     DeleteFileW(path->c_str());
-    if (FAILED(URLDownloadToFileW(nullptr, url.c_str(), path->c_str(), 0, nullptr))) return false;
+    Percent bar; bar.tell = tell;
+    if (FAILED(URLDownloadToFileW(nullptr, url.c_str(), path->c_str(), 0, &bar))) return false;
     std::string want = sha256; for (auto& c : want) c = (char)tolower((unsigned char)c);
     if (want.size() != 64 || vbundle::FileSha256(*path) != want) { DeleteFileW(path->c_str()); return false; } // download corrompido ou adulterado
     return true;

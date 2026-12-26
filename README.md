@@ -3,7 +3,7 @@
 <h3 align="center">Veja todos os seus arquivos de design no Windows,<br>mesmo sem os programas instalados.</h3>
 
 <p align="center">
-  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.3.0_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
+  <a href="https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.3.1_x64.exe"><b>⬇ Baixar o Vizu para Windows</b></a> &nbsp;·&nbsp; grátis e de código aberto (MIT)
 </p>
 
 ---
@@ -99,7 +99,7 @@ desligado nas Configurações.
 
 ## Instalar
 
-1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.3.0_x64.exe)** e abra. Não precisa de administrador.
+1. Baixe o **[instalador](https://github.com/thiagohcrispim-web/vizu/releases/latest/download/Vizu_Setup_20.3.1_x64.exe)** e abra. Não precisa de administrador.
 2. Pronto: as miniaturas aparecem conforme você navega pelas pastas.
 
 Para atualizar, o Vizu avisa sozinho quando sai versão nova. Para desinstalar, rode o instalador de novo ou use
@@ -169,7 +169,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 
 - Compilar no Linux: `./build.sh` (MinGW `g++-mingw-w64-x86-64-posix`; os headers mais novos do mingw-w64 estão em `third_party/`).
 - O GitHub Actions compila a cada envio e publica o instalador como artefato (`.github/workflows/build.yml`).
-- Instalação silenciosa: `Vizu_Setup_20.3.0_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
+- Instalação silenciosa: `Vizu_Setup_20.3.1_x64.exe /install /S` · desinstalar: `Vizu.exe /uninstall [/S]`.
 - Diagnóstico de um arquivo: `Vizu.exe /diag "arquivo"` ou arraste o arquivo sobre `diagnostico.bat`. Sem arquivo (`Vizu.exe /diag` ou dois cliques no `.bat`): diagnóstico do Espaço e do Alt.
 - A biblioteca `DesignThumbs.dll` (miniaturas do Explorer) e a chave de registro `HKCU\Software\DesignThumbs` mantêm o
   nome antigo, para não quebrar as miniaturas nem as configurações de quem já usa.
@@ -178,6 +178,7 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 <details>
 <summary><b>Histórico de versões</b></summary>
 
+- **v20.3.1** — Corrigido: com a ilha ou o widget de música ligados, o Vizu travava ao fechar e ao atualizar, com a barra parada no começo, e a versão nova não abria sozinha. O instalador agora encerra uma versão antiga que ficou travada. A barra da atualização mostra o andamento do download. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v20.3.1/Vizu_Setup_20.3.1_x64.exe)
 - **v20.3.0** — Ilha renovada (desligada por padrão): página própria nas Configurações, abas e até 3 blocos do Início à sua escolha, um ou mais monitores, qualquer borda da tela, arrastar para posicionar e ocultar sozinha até o mouse chegar. Mostra ao vivo música, foco, próximo compromisso, gravação e conversão; ao arrastar um arquivo, cada formato vira um alvo, e o original nunca é movido nem apagado. Avisos do Claude Code, só se você ligar: mostra antes o que muda e desfaz por completo. Novos: histórico da área de transferência (desligado por padrão, cifrado neste PC, ignora gerenciadores de senha) e Google Agenda só leitura por link iCal. Páginas Widgets e Teclado reorganizadas, com atalhos para Agenda, Foco, tocar/pausar e Configurações. Corrigido: o Vizu podia fechar sozinho quando o Foco terminava. Os ajustes que você já tem continuam como estão. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v20.3.0/Vizu_Setup_20.3.0_x64.exe)
 - **v20.2.0** — Configurações: a janela agora maximiza e cabe em telas menores (mínimo de 820 x 560), com botões de voltar e avançar entre as páginas (também por Alt + setas e pelos botões laterais do mouse). Novos em Geral: "Velocidade da animação" (Lenta, Normal e Rápida) e "Redefinir ajustes", com confirmação; agenda, arquivos da ilha, idioma e programas do menu do Alt ficam. Tudo pode ser usado só pelo teclado, com Tab, setas, Espaço e Enter. Os ajustes que você já tem continuam como estão. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v20.2.0/Vizu_Setup_20.2.0_x64.exe)
 - **v20.1.0** — Ilha no topo da tela (Notch ou Pílula): fechada, mostra a hora, a música, o foco e o próximo compromisso; aberta, tem cinco abas (Início, Música, Agenda, Arquivos e IA). Arraste um arquivo até ela para guardar ou converter em PNG, JPG, PDF ou WEBP; o original nunca é movido nem apagado. Para ligar: Configurações › Widgets › Mostrar a ilha. As Configurações ganharam visual novo, com ícones de linha, chaves, seletores e cartões com miniatura, em janela redimensionável. [Baixar](https://github.com/thiagohcrispim-web/vizu/releases/download/v20.1.0/Vizu_Setup_20.1.0_x64.exe)
