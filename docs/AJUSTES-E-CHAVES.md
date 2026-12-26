@@ -47,6 +47,8 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Ilha | Velocidade da ilha | `IslandSpeed` | `kIsleSpeed0` |
 | Ilha | Abas da ilha | `IslandTabs` | `kIsleTab0` |
 | Ilha | Blocos do Início | `IslandBlocks` | `kIsleBlk0` |
+| Ilha | Posição da ilha (arrastar grava as duas) | `IslandEdge` `IslandPos` | `kIsleEdge0` |
+| Ilha | Ocultar sozinha | `IslandHide` | `kTogIsleHide` |
 | Ilha | Tamanho da ilha | `IslandSize` | `kIsleSizeMinus` |
 | Ilha | Atividades ao vivo | `IslandLive` | `kTogIsleLive` |
 | Ilha | Receber arquivos | `IslandDrop` | `kTogIsleDrop` |

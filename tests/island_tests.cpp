@@ -1,10 +1,11 @@
-// Prioridade das atividades ao vivo da ilha.
+// Prioridade das atividades ao vivo da ilha e o ponto da borda onde ela fica ao ser solta.
 #include "../IslandLive.h"
 #include <cstdio>
 
 using namespace isle;
 static int bad = 0, checks = 0;
 static void Check(Kind got, Kind want, const char* what) { ++checks; if (got != want) { ++bad; std::printf("FALHOU %s: %d em vez de %d\n", what, got, want); } }
+static void At(Place got, int edge, int pos, const char* what) { ++checks; if (got.edge != edge || got.pos != pos) { ++bad; std::printf("FALHOU %s: borda %d pos %d\n", what, got.edge, got.pos); } }
 
 int main() {
     Activity a;
@@ -19,6 +20,15 @@ int main() {
     a.rec = true; Check(Pick(a), kIsRec, "gravação vence tudo");
     a = {}; a.rec = true; Check(Pick(a), kIsRec, "só gravação");
     a = {}; a.music = true; Check(Pick(a), kIsMusic, "só música");
+    At(Snap(1920, 1040, 960, 5, 24), kTop, 500, "meio do topo");
+    At(Snap(1920, 1040, 980, 5, 24), kTop, 500, "quase no meio: encaixa");
+    At(Snap(1920, 1040, 480, 5, 24), kTop, 250, "um quarto do topo");
+    At(Snap(1920, 1040, 1440, 1030, 24), kBottom, 750, "base");
+    At(Snap(1920, 1040, 10, 260, 24), kLeft, 250, "esquerda");
+    At(Snap(1920, 1040, 1915, 780, 24), kRight, 750, "direita");
+    At(Snap(1920, 1040, 2500, 1500, 24), kRight, 1000, "fora da tela, no canto");
+    At(Snap(1920, 1040, -300, -5, 24), kLeft, 0, "fora da tela, canto de cima");
+    At(Snap(0, 0, 0, 0, 24), kTop, 500, "monitor sem tamanho");
     std::printf("ilha: %d verificações, %d falhas\n", checks, bad);
     return bad != 0;
 }

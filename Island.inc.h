@@ -7,7 +7,9 @@
 // IslandSpeed (0 lenta, 1 normal, 2 rápida), IslandTabs e IslandBlocks (IslandOpen.inc.h), IslandMonitors ("principal" e nomes como \\.\DISPLAY2, separados por ponto e vírgula).
 // Há uma ilha por monitor escolhido, com os mesmos dados. Cada uma são duas janelas: a de baixo só tem a sombra e deixa o clique passar; a de cima tem a ilha.
 // A ilha nunca recebe o foco do teclado: quem está digitando em outro programa continua digitando.
-// Pílula: fechada, fica escondida até o cursor chegar ao topo; no lugar dela sobra uma faixa invisível de 2 px, que percebe o cursor sem consultar a posição o tempo todo.
+// Escondida, no lugar dela sobra uma faixa invisível de 2 px, que percebe o cursor sem consultar a posição o tempo todo.
+// Ocultar sozinha (IslandHide): some e volta quando o cursor chega à borda. Sem a chave, vale o costume: a Pílula se esconde, o Notch não.
+// Lugar: IslandEdge (0 topo, 1 base, 2 esquerda, 3 direita) e IslandPos (0 a 1000 ao longo da borda). Arrastar a ilha muda os dois.
 // Tempos: 1 = a cada segundo, 2 = animação, 3 = abrir ao passar o cursor, 4 = fechar ao sair, 5 = resposta do player, 6 = clique fora, 7 = esconder a pílula, 8 = menu.
 
 #include "IslandLive.h"
@@ -42,7 +44,9 @@ struct Island {
     POINT pressAt = {};
     IDropTarget* drop = nullptr;
     bool menu = false;
-    bool near_ = false, arming = false; // pílula chamada pelo cursor; prestes a abrir
+    bool near_ = false, arming = false; // escondida, foi chamada pelo cursor; prestes a abrir
+    bool drag = false, still = false;   // sendo arrastada; acabou de ser solta: só abre depois que o cursor sair
+    RECT body = {};                 // a ilha, sem as abas nem a sombra, na tela
     RECT keep = {};                 // ao trocar de aba a ilha muda de tamanho: onde ela estava ainda conta como dentro
 };
 // g_is é a ilha da vez: a janela que recebeu a mensagem ou a que está sendo desenhada (IslandUse). As ilhas desligadas ficam na lista, sem janela, para reuso.
@@ -61,6 +65,13 @@ static bool IslandOn() { return !g_lite && ReadDword(L"Island", 0) != 0; }
 static bool IslandLive() { return ReadDword(L"IslandLive", 1) != 0; }
 static int IslandSize() { return (int)max(80ul, min(120ul, (unsigned long)ReadDword(L"IslandSize", 100))); }
 static bool IslandPill() { return ReadDword(L"IslandForm", 0) == 1; }
+static bool IslandHides() { return ReadDword(L"IslandHide", IslandPill() ? 1 : 0) != 0; }
+static Place g_isDragAt = {-1, 0}; // enquanto arrasta, vale este lugar; ao soltar, grava
+static Place IslandPlace() {
+    if (g_isDragAt.edge >= 0) return g_isDragAt;
+    return {(int)min(3ul, (unsigned long)ReadDword(L"IslandEdge", 0)), (int)min(1000ul, (unsigned long)ReadDword(L"IslandPos", 500))};
+}
+static void IslandPlaceSave(Place p) { WriteDword(L"IslandEdge", (DWORD)p.edge); WriteDword(L"IslandPos", (DWORD)p.pos); }
 static bool IslandOnMonitor(HMONITOR m) { bool on = false; IslandEach([&] { on |= g_is.mon == m; }); return on; }
 
 // Relógio das animações da ilha: o do programa vezes a velocidade dela. Mudar a velocidade não dá salto no que está em movimento.
@@ -81,22 +92,26 @@ static void MusicSync() {
     else g_music.Stop();
 }
 
-// Contorno da ilha. Notch: colado na borda, com as curvas de encontro de 12 px. Pílula: solto da borda.
-static ID2D1PathGeometry* IslandShape(ID2D1RenderTarget* rt, float l, float t, float r, float b, float rad, float ear) {
+// Contorno do Notch: colado na borda `edge`, com as curvas de encontro (ear). A Pílula é um retângulo redondo solto.
+static ID2D1PathGeometry* IslandShape(ID2D1RenderTarget* rt, float l, float t, float r, float b, float rad, float ear, int edge = kTop) {
     ID2D1Factory* f = nullptr; rt->GetFactory(&f);
     if (!f) return nullptr;
     ID2D1PathGeometry* g = nullptr; ID2D1GeometrySink* k = nullptr;
+    // u corre ao longo da borda e v se afasta dela: a mesma forma serve às quatro bordas
+    const bool side = edge == kLeft || edge == kRight;
+    const float u0 = side ? t : l, u1 = side ? b : r, V = side ? r - l : b - t;
+    auto at = [&](float u, float v) { return edge == kTop ? D2D1::Point2F(u, t + v) : edge == kBottom ? D2D1::Point2F(u, b - v) : edge == kLeft ? D2D1::Point2F(l + v, u) : D2D1::Point2F(r - v, u); };
     // Quarto de volta em Bézier: sai de `from` na direção de `via` (o canto) e chega em `to`.
     auto arc = [&](float fx, float fy, float vx, float vy, float x, float y) {
         const float K = 0.5523f;
-        k->AddBezier(D2D1::BezierSegment(D2D1::Point2F(fx + (vx - fx) * K, fy + (vy - fy) * K), D2D1::Point2F(x + (vx - x) * K, y + (vy - y) * K), D2D1::Point2F(x, y)));
+        k->AddBezier(D2D1::BezierSegment(at(fx + (vx - fx) * K, fy + (vy - fy) * K), at(x + (vx - x) * K, y + (vy - y) * K), at(x, y)));
     };
     if (SUCCEEDED(f->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&k))) {
-        k->BeginFigure(D2D1::Point2F(l - ear, t), D2D1_FIGURE_BEGIN_FILLED);
-        arc(l - ear, t, l, t, l, t + ear);
-        k->AddLine(D2D1::Point2F(l, b - rad)); arc(l, b - rad, l, b, l + rad, b);
-        k->AddLine(D2D1::Point2F(r - rad, b)); arc(r - rad, b, r, b, r, b - rad);
-        k->AddLine(D2D1::Point2F(r, t + ear)); arc(r, t + ear, r, t, r + ear, t);
+        k->BeginFigure(at(u0 - ear, 0), D2D1_FIGURE_BEGIN_FILLED);
+        arc(u0 - ear, 0, u0, 0, u0, ear);
+        k->AddLine(at(u0, V - rad)); arc(u0, V - rad, u0, V, u0 + rad, V);
+        k->AddLine(at(u1 - rad, V)); arc(u1 - rad, V, u1, V, u1, V - rad);
+        k->AddLine(at(u1, ear)); arc(u1, ear, u1, 0, u1 + ear, 0);
         k->EndFigure(D2D1_FIGURE_END_OPEN); // preenche fechado, mas o fio não passa pela borda da tela
         k->Close();
     }
@@ -106,12 +121,12 @@ static ID2D1PathGeometry* IslandShape(ID2D1RenderTarget* rt, float l, float t, f
 }
 
 // Sombra direto nos pixels: distância até o contorno arredondado, desfoque de 22 px, 10 px para baixo. Uma forma para a ilha e outra para a pílula das abas.
-struct IsBlob { float w, h, top, rad, a; }; // centrada na janela; a: opacidade
+struct IsBlob { float cx, w, h, top, rad, a; }; // a: opacidade
 static void IslandShadow(LONG px, LONG py, UINT Wt, UINT Ht, const IsBlob (&shapes)[2], float s) {
     const bool strong = g_theme.neon;
     wchar_t sig[240]; swprintf(sig, 240, L"%ld %ld %u %u %d %.2f", px, py, Wt, Ht, (int)strong, s);
     std::wstring key = sig;
-    for (const IsBlob& b : shapes) { swprintf(sig, 240, L"|%.1f %.1f %.1f %.1f %.2f", b.w, b.h, b.top, b.rad, b.a); key += sig; }
+    for (const IsBlob& b : shapes) { swprintf(sig, 240, L"|%.1f %.1f %.1f %.1f %.1f %.2f", b.cx, b.w, b.h, b.top, b.rad, b.a); key += sig; }
     if (g_is.shadowDrawn == key) return;
     BYTE* bits = nullptr;
     HBITMAP bmp = fmt::CreateDib(Wt, Ht, &bits);
@@ -125,12 +140,13 @@ static void IslandShadow(LONG px, LONG py, UINT Wt, UINT Ht, const IsBlob (&shap
             const float dy = fabsf(y + 0.5f - cy) - (b.h / 2 - b.rad);
             if (dy - b.rad >= blur) continue;
             BYTE* row = bits + (size_t)y * Wt * 4;
-            for (UINT x = 0; x < (Wt + 1) / 2; ++x) { // simétrica: calcula meia linha
-                const float dx = b.w / 2 - (Wt / 2.0f - x - 0.5f), ex = b.rad - dx; // ex > 0: na faixa do canto
+            const bool even = fabsf(b.cx * 2 - Wt) < 0.01f; // no meio da janela: calcula meia linha e espelha
+            for (UINT x = 0; x < (even ? (Wt + 1) / 2 : Wt); ++x) {
+                const float dx = b.w / 2 - fabsf(b.cx - x - 0.5f), ex = b.rad - dx; // ex > 0: na faixa do canto
                 const float out = ex > 0 && dy > 0 ? sqrtf(ex * ex + dy * dy) - b.rad : max(ex, dy) - b.rad;
                 if (out >= blur) continue;
                 const BYTE a = max(row[x * 4 + 3], lut[(int)(max(0.0f, min(1.0f, (out + blur) / (2 * blur))) * 256)]);
-                row[x * 4 + 3] = a; row[(Wt - 1 - x) * 4 + 3] = a;
+                row[x * 4 + 3] = a; if (even) row[(Wt - 1 - x) * 4 + 3] = a;
             }
         }
     }
@@ -140,12 +156,13 @@ static void IslandShadow(LONG px, LONG py, UINT Wt, UINT Ht, const IsBlob (&shap
 }
 
 // O recorte do desenho é reto: enquanto a ilha muda de tamanho, o conteúdo passaria pelos cantos redondos. Apara nos pixels.
-static void IslandCorners(HBITMAP bmp, float l, float t, float r, float b, float rad, bool upper) {
+static void IslandCorners(HBITMAP bmp, float l, float t, float r, float b, float rad, int round) { // round: um bit por canto redondo
     BITMAP m = {};
     if (!GetObjectW(bmp, sizeof(m), &m) || !m.bmBits) return;
     GdiFlush();
     const int n = (int)ceilf(rad) + 1;
-    for (int c = upper ? 0 : 2; c < 4; ++c) { // 0 e 1: em cima; 2 e 3: embaixo
+    for (int c = 0; c < 4; ++c) { // 0 e 1: em cima; 2 e 3: embaixo
+        if (!(round >> c & 1)) continue;
         const bool right = c & 1, low = c >= 2;
         const float ox = right ? r - rad : l + rad, oy = low ? b - rad : t + rad;
         const int x0 = (int)floorf(right ? ox : l), y0 = (int)floorf(low ? oy : t);
@@ -173,9 +190,9 @@ float IsTween::Get(float target, double now, float d, int c, float wait, bool* b
     return cur = from + (to - from) * e;
 }
 
-// Pílula das abas, separada, embaixo da ilha. cx = centro; y = topo dela, já com o vão. Devolve a largura.
+// Pílula das abas, separada, embaixo da ilha (na base da tela, em cima: up). centre = centro, corrigido para caber entre lo e hi; y = topo dela, já com o vão. Devolve a largura.
 static const float kIsTabsGap = 8, kIsTabsH = 44; // px a 100 %
-static float IslandDrawTabs(IsDraw& d, float cx, float y, bool names_, bool* busy, D2D1_COLOR_F edge) {
+static float IslandDrawTabs(IsDraw& d, float* centre, float lo, float hi, float y, bool up, bool names_, bool* busy, D2D1_COLOR_F edge) {
     Island& n = g_is;
     ui::Painter& p = d.p;
     const float s = d.s, all = d.a;
@@ -184,13 +201,14 @@ static float IslandDrawTabs(IsDraw& d, float cx, float y, bool names_, bool* bus
     auto has = [&](int i) { return IslandTabOn(i) || i == n.tab; }; // a aba aberta por um arquivo solto ou por um bloco aparece mesmo desligada
     for (int i = 0; i < kIgCount; ++i) { tx[i] = W; tw[i] = !has(i) ? 0 : (names_ ? 49 : 44) * s + (names_ ? p.Measure(IslandTabName(i), 13, DWRITE_FONT_WEIGHT_MEDIUM) : 0); if (has(i)) W += tw[i] + 2 * s; }
     const float gx = W + 2 * s; W = gx + 39 * s; // engrenagem
-    const float x = cx - W / 2;
+    *centre = max(lo + W / 2, min(hi - W / 2, *centre));
+    const float x = *centre - W / 2;
     const D2D1_RECT_F whole = D2D1::RectF(x, y, x + W, y + kIsTabsH * s);
     p.Fill(whole, 22 * s, D2D1::ColorF(0, n.open ? 1.0f / 255 : 0)); // recebendo um arquivo, as abas somem mas o lugar delas continua sendo da ilha
     if (all <= 0) return W;
     float k = (float)((now - n.openT0 - 120) / 380); if (k < 1) *busy = true; // ao abrir, desce 8 px logo depois da ilha
     k = n.an.reduced ? 1.0f : IsOut(k);
-    y -= 8 * (1 - k) * s;
+    y -= (up ? -8 : 8) * (1 - k) * s;
     d.a = all * k;
     const D2D1_RECT_F box = D2D1::RectF(x, y, x + W, y + kIsTabsH * s);
     p.Fill(box, 22 * s, d.k(d.c.bg)); p.Stroke(box, 22 * s, d.k(edge), 0.8f * s);
@@ -302,37 +320,77 @@ static void IslandRender(bool force) {
     const float aLive = lay[0], aOpen = lay[1], aDrop = lay[2];
     const float in = aLive * (red ? min(1.0f, (float)((n.an.now - n.kindT0) / 150)) : max(0.0f, min(1.0f, (float)((n.an.now - n.kindT0 - 90) / 240))));
     if (!big && n.an.now - n.kindT0 < 330) moving = true;
-    const bool shown = !pill || big || n.near_;
+    const bool hides = IslandHides(), shown = !hides || big || n.near_ || n.drag;
     const float show = n.show.Get(shown ? 1.0f : 0.0f, n.an.now, red ? 0.0f : shown ? 260.0f : 200.0f, IsTween::Out, 0, &moving);
     const bool many = kind == kIsJob && g_toastTotal > 1; // um arquivo só não tem andamento para mostrar
     const float prog = !many ? (n.prog.set = false, 0.0f) : n.prog.Get((float)g_toastDone / g_toastTotal, n.an.now, red ? 0.0f : 240.0f, IsTween::Out, 0, &moving);
-    const float stripW = 240 * s; // faixa que percebe o cursor no topo (menor que a janela da ilha fechada)
+    // ---------- lugar na borda, em pixels da área de trabalho ----------
+    const Place at = IslandPlace();
+    const bool side = at.edge == kLeft || at.edge == kRight, up = at.edge == kBottom; // up: as abas ficam em cima
+    const float WW = (float)(mi.rcWork.right - mi.rcWork.left), WH = (float)(mi.rcWork.bottom - mi.rcWork.top);
+    auto fit = [](float v, float lo, float hi) { return lo > hi ? (lo + hi) / 2 : max(lo, min(hi, v)); };
+    const bool tabs = n.open || aOpen > 0, tabNames = maxW >= 520;
+    const float tabsHalf = min(520.0f, maxW) / 2 * s, tabsRoom = (kIsTabsGap + kIsTabsH) * s;
+    const float off = ((pill ? 10 : 0) - (1 - show) * (pill ? 44 : 36)) * s; // da borda até a ilha; negativo: saindo da tela
+    float X = 0, Y = 0; // canto da ilha
+    if (side) {
+        X = at.edge == kLeft ? off : WW - off - w;
+        Y = fit(WH * at.pos / 1000, h / 2 + 14 * s, WH - h / 2 - 14 * s - aOpen * tabsRoom) - h / 2;
+    } else {
+        const float half = max(w / 2 + 14 * s, aOpen * (tabsHalf + 8 * s));
+        X = roundf(fit(WW * at.pos / 1000, half, WW - half)) - w / 2;
+        Y = up ? WH - off - h : off;
+    }
+    // faixa que percebe o cursor na borda (menor que a ilha fechada)
+    const float stripW = (side ? 120 : 240) * s, mid0 = fit((side ? WH : WW) * at.pos / 1000, stripW / 2, (side ? WH : WW) - stripW / 2) - stripW / 2;
+    // Na borda do monitor o cursor para, e 2 px bastam. Na barra de tarefas ou ao lado de outro monitor ele passa direto: faixa mais grossa.
+    const RECT &rw = mi.rcWork, &rm = mi.rcMonitor;
+    const POINT beyond = at.edge == kLeft ? POINT{rm.left - 1, rw.top + (LONG)(mid0 + stripW / 2)} : at.edge == kRight ? POINT{rm.right, rw.top + (LONG)(mid0 + stripW / 2)}
+                       : POINT{rw.left + (LONG)(mid0 + stripW / 2), up ? rm.bottom : rm.top - 1};
+    const bool stops = (at.edge == kLeft ? rw.left == rm.left : at.edge == kRight ? rw.right == rm.right : up ? rw.bottom == rm.bottom : rw.top == rm.top) && !MonitorFromPoint(beyond, MONITOR_DEFAULTTONULL);
+    const float thick = stops ? 2.0f : ceilf(8 * s);
+    const D2D1_RECT_F strip = side ? D2D1::RectF(at.edge == kLeft ? 0 : WW - thick, floorf(mid0), at.edge == kLeft ? thick : WW, ceilf(mid0 + stripW))
+                                   : D2D1::RectF(floorf(mid0), up ? WH - thick : 0, ceilf(mid0 + stripW), up ? WH : thick);
     const bool closed = !big && aOpen <= 0 && aDrop <= 0;
     const bool bars = !red && (closed ? playing : n.tab == kIgMusic && pl && pl->playing()); // as barrinhas andam
-    std::wstring sig = std::to_wstring(kind) + L"|" + mid + L"|" + right + L"|" + std::to_wstring((int)pill) + std::to_wstring((int)playing) + L"|" + std::to_wstring(s)
-        + L"|" + std::to_wstring(mi.rcWork.left + mi.rcWork.right) + L"," + std::to_wstring(mi.rcWork.top) + L"|" + std::to_wstring((size_t)(pl ? pl->cover.get() : nullptr));
+    std::wstring sig = std::to_wstring(kind) + L"|" + mid + L"|" + right + L"|" + std::to_wstring((int)pill) + std::to_wstring((int)hides) + std::to_wstring((int)playing) + std::to_wstring(at.edge) + L"," + std::to_wstring(at.pos) + L"|" + std::to_wstring(s)
+        + L"|" + std::to_wstring(mi.rcWork.left + mi.rcWork.right) + L"," + std::to_wstring(mi.rcWork.top) + L"," + std::to_wstring(mi.rcWork.bottom) + L"|" + std::to_wstring((size_t)(pl ? pl->cover.get() : nullptr));
     if (!force && closed && !moving && !bars && sig == n.drawn) { KillTimer(n.wnd, 2); return; } // parada: só o relógio de 1 s
     n.drawn = moving || !closed ? L"" : sig;
 
-    if (pill && show <= 0) { // escondida: só a faixa invisível, sem sombra
+    if (hides && show <= 0) { // escondida: só a faixa invisível, sem sombra
         KillTimer(n.wnd, 2);
-        const UINT w0 = (UINT)stripW & ~1u;
+        const UINT w0 = (UINT)(strip.right - strip.left), h0 = (UINT)(strip.bottom - strip.top);
         BYTE* bits = nullptr;
-        HBITMAP bmp = fmt::CreateDib(w0, 2, &bits);
+        HBITMAP bmp = fmt::CreateDib(w0, h0, &bits);
         if (!bmp) return;
-        for (UINT i = 0; i < w0 * 2; ++i) bits[i * 4 + 3] = 1; // com 0 o cursor passaria direto
+        for (UINT i = 0; i < w0 * h0; ++i) bits[i * 4 + 3] = 1; // com 0 o cursor passaria direto
         n.hits.clear(); n.shadowDrawn.clear();
+        const LONG hx = mi.rcWork.left + (LONG)strip.left, hy = mi.rcWork.top + (LONG)strip.top;
+        n.body = {hx, hy, hx + (LONG)w0, hy + (LONG)h0};
         Widget tmp; tmp.wnd = n.shadow; // vazia em vez de escondida: esconder e mostrar de novo a deixaria por cima da ilha
         BYTE* none = nullptr;
-        if (HBITMAP clear = fmt::CreateDib(2, 2, &none)) WidgetPresent(tmp, clear, (mi.rcWork.left + mi.rcWork.right) / 2, mi.rcWork.top, 2, 2);
+        if (HBITMAP clear = fmt::CreateDib(2, 2, &none)) WidgetPresent(tmp, clear, hx, hy, 2, 2);
         tmp.wnd = n.wnd;
-        WidgetPresent(tmp, bmp, (mi.rcWork.left + mi.rcWork.right) / 2 - (LONG)w0 / 2, mi.rcWork.top, w0, 2);
+        WidgetPresent(tmp, bmp, hx, hy, w0, h0);
         return;
     }
-    // ---------- desenho (a largura da janela é sempre par: o centro não treme durante a animação) ----------
-    const bool tabs = n.open || aOpen > 0, tabNames = maxW >= 520;
-    const float mx = 36 * s, top = pill ? (10 - (1 - show) * 44) * s : 0;
-    const UINT Wt = ((UINT)ceilf(max(w, tabs ? min(520.0f, maxW) * s : 0.0f) + 2 * mx) + 1) & ~1u, Ht = (UINT)max(4.0f, ceilf(top + h + (tabs ? kIsTabsGap + kIsTabsH : 0) * s + 34 * s));
+    // ---------- desenho: a janela cobre a ilha, as abas e a sombra, sem passar da borda onde a ilha está ----------
+    const float mx = 36 * s, mid1 = X + w / 2;
+    float wl = X, wr = X + w, wt = Y, wb = Y + h;
+    if (tabs) {
+        const float c = fit(mid1, tabsHalf, WW - tabsHalf);
+        wl = min(wl, c - tabsHalf); wr = max(wr, c + tabsHalf);
+        if (up) wt -= tabsRoom; else wb += tabsRoom;
+    }
+    int x0w, x1w, y0w = max(0, (int)floorf(wt - 24 * s)), y1w = (int)ceilf(wb + 34 * s);
+    if (side) { x0w = at.edge == kLeft ? 0 : (int)floorf(wl - mx); x1w = at.edge == kLeft ? (int)ceilf(wr + mx) : (int)WW; }
+    else { // o centro da janela é o da ilha: não treme durante a animação
+        const int c = (int)roundf(mid1), half = (int)ceilf(max(mid1 - wl, wr - mid1) + mx);
+        x0w = c - half; x1w = c + half;
+        if (up) { y1w = (int)WH; y0w = min(y0w, y1w - 4); } else { y0w = 0; y1w = max(4, y1w); }
+    }
+    const UINT Wt = (UINT)max(4, x1w - x0w), Ht = (UINT)max(4, y1w - y0w);
     fmt::Canvas cv(Wt, Ht);
     if (!cv.rt) return;
     ID2D1RenderTarget* rt = cv.rt;
@@ -345,13 +403,19 @@ static void IslandRender(bool force) {
     const IsColors col = IslandColors(th);
     const D2D1_COLOR_F bg = col.bg;
     const D2D1_COLOR_F edge = th.neon ? ui::Rgba(0xFFFFFF, 0.55f) : th.dark ? ui::Rgba(0xFFFFFF, 0.28f) : ui::Rgba(0x000000, 0.40f);
-    const float l = (Wt - w) / 2, r = l + w, bot = top + h;
+    const float l = X - x0w, r = l + w, top = Y - y0w, bot = top + h, cx = l + w / 2;
+    const float tabsY = up ? top - tabsRoom : bot + kIsTabsGap * s;
     // o vão entre a pílula e a borda, e entre a ilha e as abas: quase transparente, para o cursor não "sair" no caminho
     const D2D1_COLOR_F veil = D2D1::ColorF(0, 1.0f / 255);
-    if (pill) { p.Fill(D2D1::RectF(floorf(Wt / 2.0f - stripW / 2), 0, ceilf(Wt / 2.0f + stripW / 2), 2), 0, veil); if (top > 0) p.Fill(D2D1::RectF(floorf(l + rad), 0, ceilf(r - rad), ceilf(top + rad)), 0, veil); }
-    if (n.open) p.Fill(D2D1::RectF(floorf(Wt / 2.0f - 200 * s), floorf(bot - 1), ceilf(Wt / 2.0f + 200 * s), ceilf(bot + (kIsTabsGap + 4) * s)), 0, veil);
+    if (hides) p.Fill(D2D1::RectF(strip.left - x0w, strip.top - y0w, strip.right - x0w, strip.bottom - y0w), 0, veil);
+    if (off > 0) {
+        if (at.edge == kTop) p.Fill(D2D1::RectF(floorf(l + rad), 0, ceilf(r - rad), ceilf(top + rad)), 0, veil);
+        else if (up) p.Fill(D2D1::RectF(floorf(l + rad), floorf(bot - rad), ceilf(r - rad), (float)Ht), 0, veil);
+        else p.Fill(at.edge == kLeft ? D2D1::RectF(0, floorf(top), ceilf(l + rad), ceilf(bot)) : D2D1::RectF(floorf(r - rad), floorf(top), (float)Wt, ceilf(bot)), 0, veil);
+    }
+    if (n.open) p.Fill(up ? D2D1::RectF(floorf(cx - 200 * s), floorf(top - (kIsTabsGap + 4) * s), ceilf(cx + 200 * s), ceilf(top + 1)) : D2D1::RectF(floorf(cx - 200 * s), floorf(bot - 1), ceilf(cx + 200 * s), ceilf(bot + (kIsTabsGap + 4) * s)), 0, veil);
     if (pill) { D2D1_RECT_F q = D2D1::RectF(l, top, r, bot); p.Fill(q, rad, bg); p.Stroke(q, rad, edge, 0.8f * s); }
-    else if (ID2D1PathGeometry* g = IslandShape(rt, l, 0, r, bot, rad, 12 * s)) {
+    else if (ID2D1PathGeometry* g = IslandShape(rt, l, top, r, bot, rad, 12 * s, at.edge)) {
         ID2D1SolidColorBrush* br = nullptr;
         if (SUCCEEDED(rt->CreateSolidColorBrush(bg, &br))) { rt->FillGeometry(g, br); br->SetColor(edge); rt->DrawGeometry(g, br, 0.8f * s); br->Release(); }
         g->Release();
@@ -364,16 +428,19 @@ static void IslandRender(bool force) {
             rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(l + w * 0.12f, 0), D2D1::Point2F(r - w * 0.12f, 0)), sc, &lb);
             sc->Release();
         }
-        if (lb) { p.FillBrush(D2D1::RectF(l + w * 0.12f, bot - 1 * s, r - w * 0.12f, bot), 0, lb); lb->Release(); }
+        if (lb) { { const float y = up ? top : bot - 1 * s; p.FillBrush(D2D1::RectF(l + w * 0.12f, y, r - w * 0.12f, y + 1 * s), 0, lb); } lb->Release(); }
     }
     n.hits.clear();
     rt->PushAxisAlignedClip(D2D1::RectF(l, top, r, bot), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    if (aOpen > 0) { IsDraw d{p, col, s, aOpen, st == 1}; IslandDrawOpen(d, Wt / 2.0f, top, maxW, pl, &moving); }
+    if (aOpen > 0) { IsDraw d{p, col, s, aOpen, st == 1}; // o painel já nasce no lugar final: a ilha cresce em volta dele
+        const float oh = openH * s, ow = openW * s;
+        IslandDrawOpen(d, at.edge == kLeft ? l + ow / 2 : at.edge == kRight ? r - ow / 2 : cx, up ? bot - oh : side ? (top + bot - oh) / 2 : top, maxW, pl, &moving);
+    }
     if (aDrop > 0) { IsDraw d{p, col, s, aDrop, false}; IslandDrawDrop(d, l, top, r, bot); }
     if (in > 0) {
     D2D1_COLOR_F text = th.text, text2 = th.text2, acc = th.accent, dot = ui::Rgba(0xFF6633);
     text.a *= in; text2.a *= in; acc.a *= in; dot.a *= in;
-    const float bh = min(h, 34 * s), cy = top + bh / 2, lb = top + bh; // a linha fechada fica no alto enquanto a ilha cresce
+    const float bh = min(h, 34 * s), lt = up ? bot - bh : top, cy = lt + bh / 2, lb = lt + bh; // a linha fechada fica junto da borda enquanto a ilha cresce
     float x0 = l + 14 * s, x1 = r - 14 * s; // o texto do meio fica entre o que há dos dois lados
     if (kind == kIsClock) { p.Fill(D2D1::RectF(x0, cy - 3 * s, x0 + 7 * s, cy + 3 * s), 3 * s, dot); x0 += 7 * s; }
     else if (kind == kIsMusic) {
@@ -388,7 +455,7 @@ static void IslandRender(bool force) {
     } else {
         p.Feather(kind == kIsJob ? "M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" : kind == kIsFocus ? "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0"
                                    : kIsIcon[kIgAgenda],
-                  D2D1::RectF(x0, top, x0 + 17 * s, lb), 16.5f * s, text, 1.8f);
+                  D2D1::RectF(x0, lt, x0 + 17 * s, lb), 16.5f * s, text, 1.8f);
         x0 += 17 * s;
     }
     if (kind == kIsMusic) { // barrinhas: só andam tocando e com as animações do Windows ligadas
@@ -397,27 +464,28 @@ static void IslandRender(bool force) {
     } else {
         const auto wt = kind == kIsClock ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_MEDIUM;
         float rw = p.Measure(right, 12.5f, wt) + 1 * s;
-        p.Text(right, D2D1::RectF(x1 - rw, top, x1 + 1 * s, lb), 12.5f, kind == kIsClock ? text2 : text, wt, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        p.Text(right, D2D1::RectF(x1 - rw, lt, x1 + 1 * s, lb), 12.5f, kind == kIsClock ? text2 : text, wt, DWRITE_TEXT_ALIGNMENT_TRAILING);
         x1 -= rw;
     }
-    p.Text(mid, D2D1::RectF(x0 + 10 * s, top, x1 - 10 * s, lb), 12.5f, text, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+    p.Text(mid, D2D1::RectF(x0 + 10 * s, lt, x1 - 10 * s, lb), 12.5f, text, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     if (in > 0 && many) { // andamento, embaixo da linha
         D2D1_COLOR_F track = ui::Rgba(th.dark ? 0xFFFFFF : 0x000000, 0.14f * in), fill = th.accent; fill.a *= in;
-        const float a = l + 18 * s, z = r - 18 * s, y0 = top + min(h, 34 * s) - 5 * s;
+        const float a = l + 18 * s, z = r - 18 * s, y0 = (up ? bot : top + min(h, 34 * s)) - 5 * s;
         p.Fill(D2D1::RectF(a, y0, z, y0 + 2 * s), 1 * s, track);
         if (prog > 0) p.Fill(D2D1::RectF(a, y0, a + max(2 * s, (z - a) * prog), y0 + 2 * s), 1 * s, fill);
     }
     rt->PopAxisAlignedClip();
-    float tabsW = 0;
-    if (tabs) { IsDraw d{p, col, s, aOpen, st == 1}; tabsW = IslandDrawTabs(d, Wt / 2.0f, bot + kIsTabsGap * s, tabNames, &moving, edge); }
+    float tabsW = 0, tabsCx = cx;
+    if (tabs) { IsDraw d{p, col, s, aOpen, st == 1}; tabsW = IslandDrawTabs(d, &tabsCx, 8 * s - x0w, WW - 8 * s - x0w, tabsY, up, tabNames, &moving, edge); }
     if (moving || n.an.busy || bars) SetTimer(n.wnd, 2, moving || n.an.busy ? 15 : closed ? 40 : 66, nullptr);
     else KillTimer(n.wnd, 2);
     HBITMAP bmp = nullptr;
     if (FAILED(cv.Finish(&bmp)) || !bmp) return;
-    if (moving && !closed) IslandCorners(bmp, l, top, r, bot, rad, pill);
-    const LONG px = (mi.rcWork.left + mi.rcWork.right) / 2 - (LONG)Wt / 2, py = mi.rcWork.top;
-    const IsBlob blobs[2] = {{w, h, top, rad, 1}, {tabsW, tabs ? kIsTabsH * s : 0, bot + kIsTabsGap * s, 22 * s, aOpen}};
+    if (moving && !closed) IslandCorners(bmp, l, top, r, bot, rad, pill ? 15 : at.edge == kTop ? 12 : up ? 3 : at.edge == kLeft ? 10 : 5);
+    const LONG px = mi.rcWork.left + x0w, py = mi.rcWork.top + y0w;
+    n.body = {px + (LONG)l, py + (LONG)top, px + (LONG)r, py + (LONG)bot};
+    const IsBlob blobs[2] = {{cx, w, h, top, rad, 1}, {tabsCx, tabsW, tabs ? kIsTabsH * s : 0, tabsY, 22 * s, aOpen}};
     IslandShadow(px, py, Wt, Ht, blobs, s);
     Widget tmp; tmp.wnd = n.wnd;
     WidgetPresent(tmp, bmp, px, py, Wt, Ht);
@@ -429,6 +497,7 @@ static void IslandRenderAll() { IslandEach([] { IslandRender(true); }); }
 static void IslandCapture(bool show) { IslandEach([&] { for (HWND w : {g_is.shadow, g_is.wnd}) SetWindowDisplayAffinity(w, show ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE); }); }
 static int IslandRoom(HMONITOR m) { // altura que a ilha fechada ocupa no topo do monitor (0: não há ilha nele)
     int h = 0;
+    if (IslandPlace().edge != kTop) return 0;
     IslandEach([&] { if (g_is.mon == m) h = (int)((IslandPill() ? 44 : 34) * GetDpiForWindow(g_is.wnd) / 96.0f * IslandSize() / 100.0f); });
     return h;
 }
@@ -454,7 +523,40 @@ static bool IslandOver(bool keep) { // o cursor está na ilha; keep: ou onde ela
     POINT c; GetCursorPos(&c);
     return WindowFromPoint(c) == g_is.wnd || (keep && PtInRect(&g_is.keep, c));
 }
-static void IslandPeek(int ms) { // mostra a pílula escondida por um instante
+// Arrastar: a ilha acompanha o cursor pela borda mais perto dele e fica onde for solta.
+static void IslandDragTo() {
+    Island& n = g_is;
+    MONITORINFO mi = {sizeof(mi)};
+    POINT c; GetCursorPos(&c);
+    if (!GetMonitorInfoW(n.mon, &mi)) return;
+    if (!n.drag) { if (n.open) IslandSetOpen(false); KillTimer(n.wnd, 3); n.drag = n.near_ = true; n.arming = false; }
+    const Place p = Snap((float)(mi.rcWork.right - mi.rcWork.left), (float)(mi.rcWork.bottom - mi.rcWork.top), (float)(c.x - mi.rcWork.left), (float)(c.y - mi.rcWork.top), 24 * GetDpiForWindow(n.wnd) / 96.0f);
+    if (p.edge == g_isDragAt.edge && p.pos == g_isDragAt.pos) return;
+    g_isDragAt = p;
+    IslandRender(true);
+}
+// O trilho de IA na mesma borda não cobre a ilha: vai para o lado mais perto em que cabe.
+static bool IslandInWay(int edge, LONG lo, LONG hi, LONG rail, float s, LONG* c) {
+    const Place p = IslandPlace();
+    if (p.edge != edge) return false;
+    const LONG half = (LONG)((edge < kLeft ? 160 : 45) * s * IslandSize() / 100), mid = max(lo + half, min(hi - half, lo + (hi - lo) * p.pos / 1000)), away = rail / 2 + half;
+    if (labs(*c - mid) >= away) return false;
+    const bool before = mid - away - rail / 2 >= lo, after = mid + away + rail / 2 <= hi;
+    *c = (*c < mid && before) || !after ? mid - away : mid + away;
+    return true;
+}
+static void IslandDragEnd(bool keep) {
+    Island& n = g_is;
+    if (!n.drag) return;
+    n.drag = false;
+    if (keep && g_isDragAt.edge >= 0) IslandPlaceSave(g_isDragAt);
+    g_isDragAt = {-1, 0};
+    IslandRenderAll();
+    n.still = IslandOver(false);
+    if (IslandHides()) SetTimer(n.wnd, 7, 900, nullptr);
+    NotchRender(); // o trilho de IA abre espaço para ela
+}
+static void IslandPeek(int ms) { // mostra a ilha escondida por um instante
     g_is.near_ = true;
     IslandRender(true);
     SetTimer(g_is.wnd, 7, ms, nullptr);
@@ -582,12 +684,16 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             IslandDragOut(i);
             return 0;
         }
+        if (n.drag || ((wp & MK_LBUTTON) && n.press < 0 && (abs(GET_X_LPARAM(lp) - n.pressAt.x) > GetSystemMetrics(SM_CXDRAG) || abs(GET_Y_LPARAM(lp) - n.pressAt.y) > GetSystemMetrics(SM_CYDRAG)))) {
+            IslandDragTo();
+            return 0;
+        }
         TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te);
         KillTimer(h, 4);
         if (!n.open) {
             KillTimer(h, 7);
-            if (IslandPill() && !n.near_) { n.near_ = true; IslandRender(true); }
-            if (IslandHover() && !n.menu && !n.arming) { n.arming = true; SetTimer(h, 3, 150, nullptr); }
+            if (IslandHides() && !n.near_) { n.near_ = true; IslandRender(true); }
+            if (IslandHover() && !n.menu && !n.arming && !n.still && !n.press) { n.arming = true; SetTimer(h, 3, 150, nullptr); }
             return 0;
         }
         if (IslandMs() - n.tabT0 > 600 * IslandRate()) n.keep = {};
@@ -596,22 +702,35 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE:
-        KillTimer(h, 3); g_is.arming = false;
+        KillTimer(h, 3); g_is.arming = g_is.still = false;
+        if (g_is.drag) return 0;
         if (g_is.open && IslandHover()) SetTimer(h, 4, 400, nullptr);
         else if (!g_is.open && g_is.near_) SetTimer(h, 7, 400, nullptr);
         if (g_is.hot) { g_is.hot = 0; IslandRender(true); }
         return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_LBUTTONDOWN: g_is.press = g_is.open ? IslandHit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}) : -1; g_is.pressAt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; return 0; // -1: a ilha fechada
+    case WM_LBUTTONDOWN: { // -1: a ilha fechada; -2: um espaço vazio da ilha aberta. Os dois servem para arrastar
+        Island& n = g_is;
+        n.pressAt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        const int hit = n.open ? IslandHit(n.pressAt) : 0;
+        n.press = hit ? hit : n.open ? -2 : -1;
+        if (n.press < 0) { KillTimer(h, 3); n.arming = false; SetCapture(h); }
+        return 0;
+    }
+    case WM_CAPTURECHANGED: g_is.press = 0; IslandDragEnd(false); return 0; // outro programa tomou o mouse: volta ao lugar de antes
     case WM_LBUTTONUP: {
         Island& n = g_is;
         const int was = n.press; n.press = 0;
+        const bool moved = n.drag;
+        IslandDragEnd(true);
+        if (GetCapture() == h) ReleaseCapture();
+        if (moved) return 0;
         if (!n.open) { if (was == -1) IslandSetOpen(true); return 0; }
         const int id = IslandHit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         if (id && id == was) IslandAct(id, (float)GET_X_LPARAM(lp));
         return 0;
     }
-    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, !g_is.open || g_is.hot ? IDC_HAND : IDC_ARROW)); return TRUE;
+    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, g_is.drag ? IDC_SIZEALL : !g_is.open || g_is.hot ? IDC_HAND : IDC_ARROW)); return TRUE;
     case WM_RBUTTONUP: {
         POINT pt; GetCursorPos(&pt);
         HMENU m = CreatePopupMenu();
@@ -694,7 +813,7 @@ static void IslandCreate(const IslandMon& m) {
         if (FAILED(RegisterDragDrop(n.wnd, n.drop))) { n.drop->Release(); n.drop = nullptr; OleUninitialize(); }
     }
     if (g_rec.state) IslandCapture(false);
-    n.near_ = IslandPill();
+    n.near_ = IslandHides();
     IslandRender(true);
     ShowWindow(n.shadow, SW_SHOWNOACTIVATE); ShowWindow(n.wnd, SW_SHOWNOACTIVATE);
     SetTimer(n.wnd, 1, 1000, nullptr);
