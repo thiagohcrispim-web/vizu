@@ -3,7 +3,7 @@
 // Cada aba é desenhada por IslandPanel e registra o que é clicável em g_is.hits; IslandAct executa.
 
 enum { kIgHome, kIgMusic, kIgAgenda, kIgFiles, kIgAi, kIgCount };
-enum { kIhTab0 = 1, kIhGear = 10, kIhToAgenda, kIhToMusic, kIhPrev, kIhPlay, kIhNext, kIhSeek, kIhEvent, kIhSign, kIhDay0 = 30,
+enum { kIhTab0 = 1, kIhGear = 10, kIhToAgenda, kIhToMusic, kIhPrev, kIhPlay, kIhNext, kIhSeek, kIhEvent, kIhSign, kIhFocus, kIhToAi, kIhDay0 = 30,
        kIhFile0 = 50, kIhCut0 = 60, kIhConv = 70, kIhClear, kIhFmt0 };
 
 static const char* const kIsIcon[kIgCount] = {
@@ -12,6 +12,44 @@ static const char* const kIsIcon[kIgCount] = {
     "M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18",
     "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z",
     "M21 12a9 9 0 1 1-4.5-7.8M12 8l1.2 2.8L16 12l-2.8 1.2L12 16l-1.2-2.8L8 12l2.8-1.2z"};
+
+static const wchar_t* IslandTabName(int i) {
+    const wchar_t* n[kIgCount] = {T(L"Início", L"Home", L"Inicio"), T(L"Música", L"Music", L"Música"), T(L"Agenda", L"Agenda", L"Agenda"), T(L"Arquivos", L"Files", L"Archivos"), T(L"IA", L"AI", L"IA")};
+    return n[i];
+}
+// Abas que a pessoa quer ver (IslandTabs, um bit por aba). Pelo menos uma fica ligada.
+static DWORD IslandTabs() { const DWORD v = ReadDword(L"IslandTabs", 31) & 31; return v ? v : 31; }
+static bool IslandTabOn(int i) { return (IslandTabs() >> i & 1) != 0; }
+static int IslandTabFirst() { int i = 0; while (!IslandTabOn(i)) ++i; return i; }
+static void IslandTabToggle(int i) { const DWORD v = IslandTabs() ^ (1u << i); if (v) WriteDword(L"IslandTabs", v); }
+
+// Blocos do Início: até 3, na ordem em que foram escolhidos (IslandBlocks, nomes separados por ponto e vírgula).
+enum { kIbTime, kIbAgenda, kIbMusic, kIbFocus, kIbPc, kIbAi, kIbCount, kIbMax = 3 };
+static const wchar_t* const kIsBlockKey[kIbCount] = {L"hora", L"agenda", L"musica", L"foco", L"pc", L"ia"};
+static const char* const kIsBlockIcon[kIbCount] = {
+    "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2", kIsIcon[kIgAgenda], kIsIcon[kIgMusic],
+    "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0", "M22 12h-4l-3 9L9 3l-3 9H2", kIsIcon[kIgAi]};
+static const wchar_t* IslandBlockName(int i) {
+    const wchar_t* n[kIbCount] = {T(L"Hora", L"Time", L"Hora"), T(L"Agenda", L"Agenda", L"Agenda"), T(L"Música", L"Music", L"Música"), T(L"Foco", L"Focus", L"Foco"), T(L"Estado do PC", L"PC status", L"Estado del PC"), T(L"Uso de IA", L"AI usage", L"Uso de IA")};
+    return n[i];
+}
+static std::vector<int> IslandBlocks() {
+    std::vector<int> r;
+    const std::wstring all = ReadStr(L"IslandBlocks", L"hora;agenda;musica") + L";";
+    for (size_t a = 0, b; (b = all.find(L';', a)) != std::wstring::npos && r.size() < kIbMax; a = b + 1)
+        for (int i = 0; i < kIbCount; ++i) if (all.compare(a, b - a, kIsBlockKey[i]) == 0 && std::find(r.begin(), r.end(), i) == r.end()) r.push_back(i);
+    if (r.empty()) r = {kIbTime, kIbAgenda, kIbMusic};
+    return r;
+}
+static void IslandBlockToggle(int i) { // tira, ou põe no fim; com 3 escolhidos é preciso tirar um antes
+    std::vector<int> v = IslandBlocks();
+    const auto at = std::find(v.begin(), v.end(), i);
+    if (at != v.end()) { if (v.size() > 1) v.erase(at); }
+    else if (v.size() < kIbMax) v.push_back(i);
+    std::wstring all;
+    for (int b : v) all += (all.empty() ? L"" : L";") + std::wstring(kIsBlockKey[b]);
+    WriteStr(L"IslandBlocks", all);
+}
 
 static bool IslandHover() { return ReadDword(L"IslandOpen", 1) != 0; } // abre ao passar o cursor (0 = ao clicar)
 
@@ -48,7 +86,8 @@ static void IslandRead(bool opening) {
     if (!g_wd[kWPerf].wnd) PerfSample();
     if (!g_wd[kWBat].wnd && (!d.batAt || t - d.batAt > 60000)) { d.batAt = t; BatRefresh(g_is.wnd); }
     { std::lock_guard<std::mutex> lk(g_batMx); d.bat = g_bat.empty() ? L"" : g_bat[0].name + (g_bat[0].pct >= 0 ? L" " + std::to_wstring(g_bat[0].pct) + L"%" : L""); }
-    if (g_is.tab == kIgAi) AiRefresh(g_nt.wnd ? g_nt.wnd : g_is.wnd, false); // no máximo uma consulta a cada 5 min
+    const auto blocks = IslandBlocks();
+    if (g_is.tab == kIgAi || (g_is.tab == kIgHome && std::find(blocks.begin(), blocks.end(), (int)kIbAi) != blocks.end())) AiRefresh(g_nt.wnd ? g_nt.wnd : g_is.wnd, false); // no máximo uma consulta a cada 5 min
     { std::lock_guard<std::mutex> lk(g_aiMx); d.ai[0] = g_ai[0]; d.ai[1] = g_ai[1]; }
 }
 
@@ -75,13 +114,13 @@ static std::wstring IslandHM(const SYSTEMTIME& t) { wchar_t b[16]; swprintf(b, 1
 
 static bool IslandAiEmpty() { return g_isd.ai[0].w5h.pct < 0 && g_isd.ai[1].w5h.pct < 0; }
 static float IslandPanelW(int tab) { // largura da ilha aberta em cada aba, em px a 100 %
-    static const float w[kIgCount] = {640, 520, 580, 640, 600};
-    return w[tab];
+    static const float w[kIgCount] = {0, 520, 580, 640, 600}, home[kIbMax] = {440, 560, 760};
+    return tab == kIgHome ? home[IslandBlocks().size() - 1] : w[tab];
 }
 static float IslandFilesH(); // IslandFiles.inc.h
 static float IslandPanelH(int tab, bool music) { // altura do conteúdo, em px a 100 %
     switch (tab) {
-    case kIgHome: return 146;
+    case kIgHome: return 112;
     case kIgMusic: return music ? 124.0f : 132.0f;
     case kIgAgenda: return 100 + 40.0f * max(1, min(4, (int)IslandDay(IslandWeekDay(g_is.day)).size()));
     case kIgAi: return IslandAiEmpty() ? 160.0f : 108.0f;
@@ -173,6 +212,8 @@ static void IslandBars(ui::Painter& p, float x, float cy, float s, bool playing,
 
 #include "IslandFiles.inc.h"
 
+static D2D1_COLOR_F IslandAiLevel(const IsColors& c, double v) { return v >= NotchCrit() ? ui::Rgba(c.light ? 0xD93A2E : 0xFF5A52) : v >= NotchWarn() ? ui::Rgba(c.light ? 0xB97A00 : 0xF2B824) : c.acc; }
+
 static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const media::Player* pl) {
     const float s = d.s, R = x + w;
     const IsColors& c = d.c;
@@ -181,53 +222,73 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
     const std::wstring title = !pl ? L"" : pl->title.empty() ? T(L"Sem título", L"Untitled", L"Sin título") : pl->title;
     const D2D1_COLOR_F hole = ui::Rgba(c.light ? 0x000000 : 0xFFFFFF, 0.12f);
 
-    if (tab == kIgHome) {
-        const float g = 10 * s, u = (w - 2 * g) / 3.45f, w0 = u * 1.05f, w1 = u * 1.2f;
-        // hora
-        D2D1_RECT_F r = D2D1::RectF(x, y, x + w0, y + 92 * s);
-        d.card(r, 16 * s);
-        d.text(IslandHM(now), x + 13 * s, y + 10 * s, w0 - 20 * s, 48, 42, c.text, true);
-        std::wstring dn = WeekName(now.wDayOfWeek, false), date;
-        dn = dn.substr(0, dn.find(L'-')); // "Quarta-feira" vira "Quarta"
-        date = i18n::Current() == 1 ? dn + L", " + MonthName(now.wMonth) + L" " + std::to_wstring(now.wDay) : dn + L", " + std::to_wstring(now.wDay) + L" de " + MonthName(now.wMonth);
-        d.text(date, x + 14 * s, y + 64 * s, w0 - 20 * s, 16, 12, c.text2);
-        // agenda: o próximo de hoje
-        const AgendaItem* ev = nullptr; LONGLONG m = 0;
-        for (const AgendaItem* a : IslandDay(now)) if (!a->allDay && !a->cont && (m = Minutes(a->when) - Minutes(now)) >= 0) { ev = a; break; }
-        float x1 = x + w0 + g;
-        r = D2D1::RectF(x1, y, x1 + w1, y + 92 * s);
-        d.card(r, 16 * s, d.hit(kIhToAgenda, r));
+    if (tab == kIgHome) { // até 3 blocos de 112 px, na ordem escolhida
+        const auto blocks = IslandBlocks();
+        const float g = 10 * s, bw = (w - (blocks.size() - 1) * g) / blocks.size(), H = 112 * s;
         wchar_t b[64];
-        std::wstring top = T(L"Agenda", L"Agenda", L"Agenda");
-        if (ev && m == 0) top = T(L"Agora", L"Now", L"Ahora");
-        else if (ev && m <= 60) { swprintf(b, 64, T(L"Em %lld min", L"In %lld min", L"En %lld min"), m); top = b; }
-        else if (ev) top = T(L"Hoje", L"Today", L"Hoy");
-        d.text(top, x1 + 14 * s, y + 12 * s, w1 - 28 * s, 16, 12, c.text2);
-        d.text(ev ? ev->title : T(L"Nenhum evento hoje", L"No events today", L"Ningún evento hoy"), x1 + 14 * s, y + 44 * s, w1 - 28 * s, 20, 14, c.text, true);
-        d.text(ev ? IslandHM(ev->when) + L" · " + IslandDur(ev->dur) : T(L"Dia livre", L"Free day", L"Día libre"), x1 + 14 * s, y + 64 * s, w1 - 28 * s, 16, 12, c.text2);
-        // música
-        float x2 = x1 + w1 + g;
-        r = D2D1::RectF(x2, y, R, y + 92 * s);
-        d.card(r, 16 * s, d.hit(kIhToMusic, r));
-        d.text(!pl ? T(L"Música", L"Music", L"Música") : pl->playing() ? T(L"Tocando", L"Playing", L"Sonando") : T(L"Pausada", L"Paused", L"En pausa"), x2 + 14 * s, y + 12 * s, w1 - 28 * s, 16, 12, c.text2);
-        float tx = x2 + 14 * s;
-        if (pl) { MusicCover(p, *pl, d.box(tx, y + 42 * s, 38, 38), 8.4f * s, d.k(hole), d.k(c.text), d.a); tx += 50 * s; }
-        else { d.icon(kIsIcon[kIgMusic], tx, y + 48 * s, 26, c.text2, 1.4f); tx += 38 * s; }
-        d.text(pl ? title : T(L"Nada tocando", L"Nothing playing", L"Nada sonando"), tx, y + 43 * s, R - 12 * s - tx, 20, 14, c.text, true);
-        d.text(pl ? (pl->artist.empty() ? MusicAppName(pl->app) : pl->artist) : T(L"Abra um player", L"Open a player", L"Abre un reproductor"), tx, y + 63 * s, R - 12 * s - tx, 16, 12, c.text2);
-        // disco, desempenho e bateria
-        r = D2D1::RectF(x, y + 102 * s, R, y + 146 * s);
-        d.card(r, 16 * s);
-        struct { const char* ic; std::wstring t; } low[3] = {
-            {"M22 12H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
-             g_isd.disk.total ? CleanSize(g_isd.disk.free) + T(L" livres", L" free", L" libres") : L"—"},
-            {"M22 12h-4l-3 9L9 3l-3 9H2", g_perf.slow ? T(L"PC lento", L"PC is slow", L"PC lento") : T(L"PC leve", L"PC running fine", L"PC ligero")},
-            {"M3 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM23 11v2M5 11v2M9 11v2", g_isd.bat.empty() ? T(L"Sem acessórios", L"No accessories", L"Sin accesorios") : g_isd.bat}};
-        const float cw = (w - 28 * s) / 3;
-        for (int i = 0; i < 3; ++i) {
-            float cx = x + 14 * s + i * cw;
-            d.icon(low[i].ic, cx, y + 116 * s, 16, c.text2);
-            d.text(low[i].t, cx + 25 * s, y + 102 * s, cw - 33 * s, 44, 13, c.text);
+        for (size_t n = 0; n < blocks.size(); ++n) {
+            const float bx = x + n * (bw + g), tx = bx + 16 * s, tw = bw - 32 * s;
+            const D2D1_RECT_F r = D2D1::RectF(bx, y, bx + bw, y + H);
+            auto head = [&](const std::wstring& a, const std::wstring& name, const std::wstring& sub, float left) { // rótulo em cima, nome e detalhe embaixo
+                d.text(a, tx, y + 14 * s, tw, 16, 12, c.text2);
+                d.text(name, left, y + 60 * s, bx + bw - 14 * s - left, 20, 14, c.text, true);
+                d.text(sub, left, y + 80 * s, bx + bw - 14 * s - left, 16, 12, c.text2);
+            };
+            if (blocks[n] == kIbTime) {
+                d.card(r, 16 * s);
+                d.text(IslandHM(now), tx - 1 * s, y + 18 * s, tw, 52, 46, c.text, true);
+                std::wstring dn = WeekName(now.wDayOfWeek, false);
+                dn = dn.substr(0, dn.find(L'-')); // "Quarta-feira" vira "Quarta"
+                const std::wstring day = std::to_wstring(now.wDay), mon = MonthName(now.wMonth);
+                d.text(dn + L", " + (i18n::Current() == 1 ? mon + L" " + day : day + L" de " + mon), tx, y + 80 * s, tw, 16, 12, c.text2);
+            } else if (blocks[n] == kIbAgenda) { // o próximo de hoje
+                const AgendaItem* ev = nullptr; LONGLONG m = 0;
+                for (const AgendaItem* a : IslandDay(now)) if (!a->allDay && !a->cont && (m = Minutes(a->when) - Minutes(now)) >= 0) { ev = a; break; }
+                d.card(r, 16 * s, d.hit(kIhToAgenda, r));
+                std::wstring top = T(L"Agenda", L"Agenda", L"Agenda");
+                if (ev && m == 0) top = T(L"Agora", L"Now", L"Ahora");
+                else if (ev && m <= 60) { swprintf(b, 64, T(L"Em %lld min", L"In %lld min", L"En %lld min"), m); top = b; }
+                else if (ev) top = T(L"Hoje", L"Today", L"Hoy");
+                head(top, ev ? ev->title : T(L"Nenhum evento hoje", L"No events today", L"Ningún evento hoy"), ev ? IslandHM(ev->when) + L" · " + IslandDur(ev->dur) : T(L"Dia livre", L"Free day", L"Día libre"), tx);
+            } else if (blocks[n] == kIbMusic) {
+                d.card(r, 16 * s, d.hit(kIhToMusic, r));
+                float left = tx;
+                if (pl) { MusicCover(p, *pl, d.box(left, y + 58 * s, 40, 40), 9 * s, d.k(hole), d.k(c.text), d.a); left += 52 * s; }
+                else { d.icon(kIsIcon[kIgMusic], left, y + 65 * s, 26, c.text2, 1.4f); left += 38 * s; }
+                head(!pl ? T(L"Música", L"Music", L"Música") : pl->playing() ? T(L"Tocando", L"Playing", L"Sonando") : T(L"Pausada", L"Paused", L"En pausa"), pl ? title : T(L"Nada tocando", L"Nothing playing", L"Nada sonando"),
+                     pl ? (pl->artist.empty() ? MusicAppName(pl->app) : pl->artist) : T(L"Abra um player", L"Open a player", L"Abre un reproductor"), left);
+            } else if (blocks[n] == kIbFocus) { // o mesmo Pomodoro do relógio
+                d.card(r, 16 * s, d.hit(kIhFocus, r));
+                const bool run = g_clock.phase != 0;
+                const ULONGLONG left = run ? (ClockLeft() + 999) / 1000 : (ULONGLONG)kPomoTimes[min(2ul, (unsigned long)g_clock.pomoTimes)][0] * 60;
+                swprintf(b, 64, L"%llu:%02llu", left / 60, left % 60);
+                d.text(b, tx - 1 * s, y + 34 * s, tw, 42, 34, run && !g_clock.paused ? c.text : c.text2, true);
+                d.text(g_clock.phase > 1 ? T(L"Pausa", L"Break", L"Pausa") : T(L"Foco", L"Focus", L"Foco"), tx, y + 14 * s, tw, 16, 12, c.text2);
+                d.text(!run ? T(L"Clique para começar", L"Click to start", L"Haz clic para empezar") : g_clock.paused ? T(L"Clique para continuar", L"Click to resume", L"Haz clic para continuar") : T(L"Clique para pausar", L"Click to pause", L"Haz clic para pausar"), tx, y + 80 * s, tw, 16, 12, c.text2);
+            } else if (blocks[n] == kIbPc) { // disco, desempenho e bateria: os mesmos dados dos widgets
+                d.card(r, 16 * s);
+                struct { const char* ic; std::wstring t; } low[3] = {
+                    {"M22 12H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
+                     g_isd.disk.total ? CleanSize(g_isd.disk.free) + T(L" livres", L" free", L" libres") : L"—"},
+                    {"M22 12h-4l-3 9L9 3l-3 9H2", g_perf.slow ? T(L"PC lento", L"PC is slow", L"PC lento") : T(L"PC leve", L"PC running fine", L"PC ligero")},
+                    {"M3 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM23 11v2M5 11v2M9 11v2", g_isd.bat.empty() ? T(L"Sem acessórios", L"No accessories", L"Sin accesorios") : g_isd.bat}};
+                for (int i = 0; i < 3; ++i) {
+                    d.icon(low[i].ic, tx, y + (18 + i * 30) * s, 16, c.text2);
+                    d.text(low[i].t, tx + 26 * s, y + (14 + i * 30) * s, tw - 26 * s, 24, 13, c.text);
+                }
+            } else { // limite de 5 horas de cada IA
+                d.card(r, 16 * s, d.hit(kIhToAi, r));
+                d.text(ReadDword(L"AiShowLeft", 0) ? T(L"IA · restante em 5 h", L"AI · left in 5 h", L"IA · restante en 5 h") : T(L"IA · usado em 5 h", L"AI · used in 5 h", L"IA · usado en 5 h"), tx, y + 14 * s, tw, 16, 12, c.text2);
+                for (int i = 0; i < 2; ++i) {
+                    const AiProvider& a = g_isd.ai[i];
+                    const bool ok = a.fetchedMs && a.w5h.pct >= 0;
+                    const double used = ok ? a.w5h.pct : 0;
+                    if (ok) swprintf(b, 64, L"%.0f%%", ReadDword(L"AiShowLeft", 0) ? max(0.0, 100 - used) : used); else wcscpy(b, L"—");
+                    d.text(a.name, tx, y + (36 + i * 32) * s, tw - 50 * s, 18, 13, c.text, true);
+                    d.text(b, bx + bw - 66 * s, y + (36 + i * 32) * s, 50 * s, 18, 13, ok ? c.text : c.text2, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    d.bar(tx, y + (57 + i * 32) * s, tw, used / 100, IslandAiLevel(c, used));
+                }
+            }
         }
     } else if (tab == kIgMusic) {
         if (!pl) { d.empty(x, y, w, 132, kIsIcon[kIgMusic], T(L"Nada tocando", L"Nothing playing", L"Nada sonando"), T(L"Abra o Spotify, o YouTube ou outro player.", L"Open Spotify, YouTube or another player.", L"Abre Spotify, YouTube u otro reproductor.")); return; }
@@ -305,7 +366,7 @@ static void IslandPanel(IsDraw& d, int tab, float x, float y, float w, const med
             D2D1_RECT_F r = D2D1::RectF(cx, y, cx + cw, y + 108 * s);
             const bool click = i == 0 && !ok && needs;
             d.card(r, 16 * s, click ? d.hit(kIhSign, r) : 0);
-            auto level = [&](double v) { return v >= NotchCrit() ? ui::Rgba(c.light ? 0xD93A2E : 0xFF5A52) : v >= NotchWarn() ? ui::Rgba(c.light ? 0xB97A00 : 0xF2B824) : c.acc; };
+            auto level = [&](double v) { return IslandAiLevel(c, v); };
             NotchRing(p.rt, D2D1::Point2F(cx + 52 * s, y + 54 * s), 33 * s, 6 * s, ok ? u5 : 0, d.k(c.track), d.k(ok ? level(u5) : c.track));
             wchar_t b[96];
             if (ok) swprintf(b, 96, L"%.0f%%", left ? max(0.0, 100 - u5) : u5); else wcscpy(b, L"—");

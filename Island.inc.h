@@ -4,7 +4,7 @@
 // Incluído no Widgets.inc.h depois do MusicUi.inc.h (usa MusicPick, MusicCover e WidgetPresent).
 //
 // Registro: Island (0/1), IslandForm (0 Notch, 1 Pílula), IslandSize (80 a 120), IslandLive (0/1), IslandOpen (0 ao clicar, 1 ao passar o cursor), IslandDrop (0/1),
-// IslandMonitors ("principal" e nomes como \\.\DISPLAY2, separados por ponto e vírgula).
+// IslandSpeed (0 lenta, 1 normal, 2 rápida), IslandTabs e IslandBlocks (IslandOpen.inc.h), IslandMonitors ("principal" e nomes como \\.\DISPLAY2, separados por ponto e vírgula).
 // Há uma ilha por monitor escolhido, com os mesmos dados. Cada uma são duas janelas: a de baixo só tem a sombra e deixa o clique passar; a de cima tem a ilha.
 // A ilha nunca recebe o foco do teclado: quem está digitando em outro programa continua digitando.
 // Pílula: fechada, fica escondida até o cursor chegar ao topo; no lugar dela sobra uma faixa invisível de 2 px, que percebe o cursor sem consultar a posição o tempo todo.
@@ -59,6 +59,17 @@ static bool IslandLive() { return ReadDword(L"IslandLive", 1) != 0; }
 static int IslandSize() { return (int)max(80ul, min(120ul, (unsigned long)ReadDword(L"IslandSize", 100))); }
 static bool IslandPill() { return ReadDword(L"IslandForm", 0) == 1; }
 static bool IslandOnMonitor(HMONITOR m) { bool on = false; IslandEach([&] { on |= g_is.mon == m; }); return on; }
+
+// Relógio das animações da ilha: o do programa vezes a velocidade dela. Mudar a velocidade não dá salto no que está em movimento.
+static struct { double base = 0, at = 0; float speed = 1; } g_isTime;
+static double IslandMs() { return g_isTime.base + (ui::AnimMs() - g_isTime.at) * g_isTime.speed; }
+static float IslandRate() { return ui::AnimSpeed() * g_isTime.speed; }
+static DWORD IslandSpeed() { return min(2ul, (unsigned long)ReadDword(L"IslandSpeed", 1)); }
+static void IslandSetSpeed() {
+    static const float rate[3] = {0.6f, 1.0f, 1.6f};
+    const double now = IslandMs();
+    g_isTime.base = now; g_isTime.at = ui::AnimMs(); g_isTime.speed = rate[IslandSpeed()];
+}
 
 // O motor de música serve ao widget e à ilha: fica ligado enquanto um dos dois precisar.
 static void MusicSync() {
@@ -166,9 +177,9 @@ static float IslandDrawTabs(IsDraw& d, float cx, float y, bool names_, bool* bus
     ui::Painter& p = d.p;
     const float s = d.s, all = d.a;
     const double now = n.an.now;
-    const wchar_t* names[kIgCount] = {T(L"Início", L"Home", L"Inicio"), T(L"Música", L"Music", L"Música"), T(L"Agenda", L"Agenda", L"Agenda"), T(L"Arquivos", L"Files", L"Archivos"), T(L"IA", L"AI", L"IA")};
     float tx[kIgCount], tw[kIgCount], W = 5 * s; // tela estreita: só os ícones
-    for (int i = 0; i < kIgCount; ++i) { tx[i] = W; tw[i] = (names_ ? 49 : 44) * s + (names_ ? p.Measure(names[i], 13, DWRITE_FONT_WEIGHT_MEDIUM) : 0); W += tw[i] + 2 * s; }
+    auto has = [&](int i) { return IslandTabOn(i) || i == n.tab; }; // a aba aberta por um arquivo solto ou por um bloco aparece mesmo desligada
+    for (int i = 0; i < kIgCount; ++i) { tx[i] = W; tw[i] = !has(i) ? 0 : (names_ ? 49 : 44) * s + (names_ ? p.Measure(IslandTabName(i), 13, DWRITE_FONT_WEIGHT_MEDIUM) : 0); if (has(i)) W += tw[i] + 2 * s; }
     const float gx = W + 2 * s; W = gx + 39 * s; // engrenagem
     const float x = cx - W / 2;
     const D2D1_RECT_F whole = D2D1::RectF(x, y, x + W, y + kIsTabsH * s);
@@ -186,13 +197,14 @@ static float IslandDrawTabs(IsDraw& d, float cx, float y, bool names_, bool* bus
     p.Neon(lens, 17 * s, 0.45f * d.a);
     p.Fill(lens, 17 * s, d.k(d.c.acc));
     for (int i = 0; i < kIgCount; ++i) {
+        if (!has(i)) continue;
         const bool sel = i == n.tab;
         const D2D1_RECT_F r = D2D1::RectF(x + tx[i], y + 5 * s, x + tx[i] + tw[i], y + 39 * s);
         const float hv = d.hit(kIhTab0 + i, r), on = n.an.Get(900 + i, sel ? 1.0f : 0.0f, 140);
         if (!sel && hv > 0) p.Fill(r, 17 * s, d.k(d.c.card2, hv));
         const D2D1_COLOR_F col = ui::Mix(ui::Mix(d.c.text2, d.c.text, hv), d.c.onAcc, on);
         d.icon(kIsIcon[i], r.left + (names_ ? 13 : 14) * s, y + 14 * s, 16, col);
-        if (names_) d.text(names[i], r.left + 36 * s, y + 5 * s, tw[i] - 40 * s, 34, 13, col, sel);
+        if (names_) d.text(IslandTabName(i), r.left + 36 * s, y + 5 * s, tw[i] - 40 * s, 34, 13, col, sel);
     }
     const D2D1_RECT_F g = D2D1::RectF(x + gx, y + 5 * s, x + gx + 34 * s, y + 39 * s);
     const float hv = d.hit(kIhGear, g);
@@ -223,7 +235,7 @@ static void IslandDrawOpen(IsDraw& d, float cx, float top, float maxW, const med
 static void IslandRender(bool force) {
     Island& n = g_is;
     if (!n.wnd || n.hidden) return;
-    n.an.Frame();
+    n.an.Frame(); n.an.now = IslandMs();
     // ---------- o que mostrar: foco, compromisso em até 15 min, música, compromisso na próxima hora, relógio ----------
     int kind = kIsClock;
     std::wstring mid, right;
@@ -402,7 +414,7 @@ static void IslandVisible() {
 
 // ---------- abrir, fechar e trocar de aba ----------
 
-static void OpenSettingsWidgets(); // Vizu.cpp
+static void OpenSettingsIsland(); // Vizu.cpp
 
 static bool IslandOver(bool keep) { // o cursor está na ilha; keep: ou onde ela estava antes de trocar de aba
     POINT c; GetCursorPos(&c);
@@ -413,16 +425,17 @@ static void IslandPeek(int ms) { // mostra a pílula escondida por um instante
     IslandRender(true);
     SetTimer(g_is.wnd, 7, ms, nullptr);
 }
-static void IslandSetOpen(bool open) {
+static void IslandSetOpen(bool open, int tab) { // tab: aba em que abre (-1: a última)
     Island& n = g_is;
     if (!n.wnd || n.hidden || n.open == open) return;
     for (UINT_PTR i : {3, 4, 6, 7}) KillTimer(n.wnd, i);
     n.open = open; n.near_ = n.arming = false; n.keep = {};
     n.hot = n.press = 0;
     if (open) {
+        if (tab >= 0) n.tab = tab; else if (!IslandTabOn(n.tab)) n.tab = IslandTabFirst();
         SYSTEMTIME t; GetLocalTime(&t);
         n.day = (DayOfWeek(t) + 6) % 7; // hoje
-        n.openT0 = ui::AnimMs(); n.tabT0 = -1e9; n.tabFrom = n.tab;
+        n.openT0 = IslandMs(); n.tabT0 = -1e9; n.tabFrom = n.tab;
         n.lensX.set = n.lensW.set = false;
         IslandFilesLoad();
         if (n.tab == kIgFiles) IslandFilesPics(true);
@@ -437,10 +450,10 @@ static void IslandSetOpen(bool open) {
 static void IslandTab(int tab) {
     Island& n = g_is;
     if (tab == n.tab || tab < 0 || tab >= kIgCount) return;
-    n.tabFrom = n.tab; n.tab = tab; n.tabT0 = ui::AnimMs();
+    n.tabFrom = n.tab; n.tab = tab; n.tabT0 = IslandMs();
     GetWindowRect(n.wnd, &n.keep);
     g_isf.formats = false;
-    if (tab == kIgAi) IslandRead(false);
+    if (tab == kIgAi || tab == kIgHome) IslandRead(false);
     if (tab == kIgFiles) IslandFilesPics(true);
     IslandRender(true);
 }
@@ -452,7 +465,9 @@ static void IslandAct(int id, float x) { // x: onde clicou (só a barra de posi�
     switch (id) {
     case kIhToAgenda: IslandTab(kIgAgenda); return;
     case kIhToMusic: IslandTab(kIgMusic); return;
-    case kIhGear: IslandSetOpen(false); OpenSettingsWidgets(); return;
+    case kIhToAi: IslandTab(kIgAi); return;
+    case kIhFocus: FocusShortcut(); IslandRender(true); return;
+    case kIhGear: IslandSetOpen(false); OpenSettingsIsland(); return;
     case kIhEvent: { // abre no dia escolhido aqui
         const SYSTEMTIME d = IslandWeekDay(n.day);
         IslandSetOpen(false); OpenAgendaWindow();
@@ -490,7 +505,7 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (n.open) {
                 IslandRead(false);
                 // o cursor pode sair sem avisar, ao soltar um arquivo: quem fecha é este tempo
-                if (IslandHover() && !n.menu && !IslandReceiving() && ui::AnimMs() - n.openT0 > 1500 * ui::AnimSpeed() && !IslandOver(true)) IslandSetOpen(false);
+                if (IslandHover() && !n.menu && !IslandReceiving() && IslandMs() - n.openT0 > 1500 * IslandRate() && !IslandOver(true)) IslandSetOpen(false);
             } else if (n.lay[1].cur <= 0) MusicSync();
         } else if (wp == 3) {
             KillTimer(h, 3); n.arming = false;
@@ -541,7 +556,7 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (IslandHover() && !n.menu && !n.arming) { n.arming = true; SetTimer(h, 3, 150, nullptr); }
             return 0;
         }
-        if (ui::AnimMs() - n.tabT0 > 600 * ui::AnimSpeed()) n.keep = {};
+        if (IslandMs() - n.tabT0 > 600 * IslandRate()) n.keep = {};
         const int hot = IslandHit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         if (hot != n.hot) { n.hot = hot; IslandRender(true); }
         return 0;
@@ -575,7 +590,7 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g_is.menu = false;
         DestroyMenu(m);
         if (g_is.near_ && !g_is.open) SetTimer(h, 7, 400, nullptr);
-        if (cmd == 1) { IslandSetOpen(false); OpenSettingsWidgets(); }
+        if (cmd == 1) { IslandSetOpen(false); OpenSettingsIsland(); }
         else if (cmd == 2) { WriteDword(L"Island", 0); PostMessageW(h, WM_APP + 70, 0, 0); } // fecha fora do laço do menu
         return 0;
     }
@@ -652,6 +667,7 @@ static void IslandCreate(const IslandMon& m) {
 }
 // Deixa uma ilha em cada monitor escolhido. Se nenhum dos escolhidos está ligado, usa o principal.
 static void IslandSync() {
+    IslandSetSpeed();
     std::vector<IslandMon> want;
     if (IslandOn()) {
         const auto all = IslandMonList();

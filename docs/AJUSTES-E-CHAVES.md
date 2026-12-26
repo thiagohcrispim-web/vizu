@@ -40,13 +40,16 @@ se uma chave deixar de ser lida ou gravada, ou se aparecer uma chave que não es
 | Relógio e Agenda | Pomodoro | `ClockPomo` | `kFocoOn` |
 | Relógio e Agenda | Tempos do Pomodoro | `PomoTimes` | `kPomoT0` |
 | Relógio e Agenda | Cores do Pomodoro | `PomoColors` | `kPomoC0` |
-| Widgets | Ilha | `Island` | `kTogIsle` |
-| Widgets | Formato da ilha | `IslandForm` | `kIsleForm0` |
-| Widgets | Como a ilha abre | `IslandOpen` | `kIsleOpen0` |
-| Widgets | Monitores da ilha | `IslandMonitors` | `kIsleMon0` |
-| Widgets | Tamanho da ilha | `IslandSize` | `kIsleSizeMinus` |
-| Widgets | Atividades ao vivo | `IslandLive` | `kTogIsleLive` |
-| Widgets | Receber arquivos | `IslandDrop` | `kTogIsleDrop` |
+| Ilha | Ilha | `Island` | `kTogIsle` |
+| Ilha | Formato da ilha | `IslandForm` | `kIsleForm0` |
+| Ilha | Como a ilha abre | `IslandOpen` | `kIsleOpen0` |
+| Ilha | Monitores da ilha | `IslandMonitors` | `kIsleMon0` |
+| Ilha | Velocidade da ilha | `IslandSpeed` | `kIsleSpeed0` |
+| Ilha | Abas da ilha | `IslandTabs` | `kIsleTab0` |
+| Ilha | Blocos do Início | `IslandBlocks` | `kIsleBlk0` |
+| Ilha | Tamanho da ilha | `IslandSize` | `kIsleSizeMinus` |
+| Ilha | Atividades ao vivo | `IslandLive` | `kTogIsleLive` |
+| Ilha | Receber arquivos | `IslandDrop` | `kTogIsleDrop` |
 | Widgets | Disco | `DiskWidget` | `kTogDiskW` |
 | Widgets | Avisar pouco espaço | `DiskWarn` | `kTogDiskWarn` |
 | Widgets | Limite do aviso | `DiskLimit` | `kDiskLimMinus` |
