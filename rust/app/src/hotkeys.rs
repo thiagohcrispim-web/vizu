@@ -42,6 +42,10 @@ pub fn start() -> bool {
 }
 pub fn stop() { for h in ME.with(|s| s.hooks.take()) { unsafe { let _ = UnhookWinEvent(h); } } }
 
+/// O Espaço está reservado pelo Vizu agora / o Windows aceitou os eventos de foco (inspeção).
+pub fn space_held() -> bool { ME.with(|s| s.space.get()) }
+pub fn focus_events() -> bool { ME.with(|s| s.hooks.borrow().len() == 3) }
+
 /// O que o Vizu vê agora, para o diagnóstico.
 fn seen(list: Option<HWND>) -> String {
     let info = explorer::gui_info();
