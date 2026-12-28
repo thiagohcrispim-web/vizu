@@ -3,6 +3,7 @@
 # Uso: ./wine-run.sh programa.exe [argumentos]      É também o "runner" do cargo (cargo test, cargo run).
 aqui=$(cd "$(dirname "$0")" && pwd)
 export WINEPREFIX="${WINEPREFIX:-${aqui%/*}/build/wine-rust}" WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=;winemenubuilder.exe,winedbg.exe=d}"
+export LC_ALL=C.UTF-8 # sem um locale UTF-8 o wine não cria arquivos com acento
 export HOME="$WINEPREFIX/casa" # o wine liga Documentos e Área de Trabalho ao HOME: o seu fica fora disto
 mkdir -p "$HOME" "$WINEPREFIX/run/$(id -u)"; chmod 700 "$WINEPREFIX/run/$(id -u)"
 # Espaço próprio, só deste processo (nada muda na máquina): sem rede, para nenhum teste falar com o servidor de relatórios
