@@ -18,6 +18,8 @@ pub fn dwrite() -> Result<IDWriteFactory> {
     DW.set(Some(f.clone()));
     Ok(f)
 }
+/// Solta o que esta thread guardou (chamado pelo `Com` mais de fora).
+pub(crate) fn release_thread() { drop((OURS.take(), DW.take())); }
 
 fn load() -> Result<(IDWriteFontCollection, Vec<String>)> {
     unsafe {
