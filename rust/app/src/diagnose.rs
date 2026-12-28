@@ -6,7 +6,7 @@ use windows::{core::{w, PWSTR}, Win32::{Foundation::HANDLE, Security::*, System:
 
 const PREVIEW: &str = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
 const THUMBNAIL: &str = "{e357fccd-a995-4576-b01f-234630154e96}";
-const VIZU: &str = "{9E85547E-13C6-4C5E-95CC-990C74D9BB3F}";
+pub const VIZU: &str = "{9E85547E-13C6-4C5E-95CC-990C74D9BB3F}";
 
 fn result<T, E: Display>(r: &Result<T, E>) -> String { match r { Ok(_) => "OK".into(), Err(e) => format!("FALHOU ({e})") } }
 fn yes(b: bool) -> &'static str { if b { "sim" } else { "NÃO" } }
@@ -14,7 +14,7 @@ fn or_none(s: Option<String>) -> String { s.filter(|s| !s.is_empty()).unwrap_or_
 fn show(text: &str, title: &str) { unsafe { MessageBoxW(None, &hs(text), &hs(title), MB_OK | MB_ICONINFORMATION); } }
 
 /// Qual gerador de miniaturas o Windows usa de fato (outro programa pode ter tomado o lugar).
-fn thumbnailer(ext: &str) -> Option<String> {
+pub fn thumbnailer(ext: &str) -> Option<String> {
     let (mut b, mut n) = ([0u16; 128], 128);
     unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_SHELLEXTENSION, &hs(ext), &hs(THUMBNAIL), Some(PWSTR(b.as_mut_ptr())), &mut n) }.ok().ok()?;
     Some(from_wide(&b)).filter(|s| !s.is_empty())
@@ -63,7 +63,7 @@ fn file_report(path: &Path) -> String {
 }
 pub fn file(p: &Path) -> Res<()> { show(&file_report(p), "Vizu — diagnóstico"); Ok(()) }
 
-fn elevated() -> bool {
+pub fn elevated() -> bool {
     let (mut tok, mut el, mut n) = (HANDLE::default(), TOKEN_ELEVATION::default(), 0);
     unsafe {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() { return false; }

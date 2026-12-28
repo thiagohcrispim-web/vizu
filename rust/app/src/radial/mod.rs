@@ -179,6 +179,8 @@ pub fn hide() {
     win::kill_timer(h, T_HOT);
     win::timer(h, T_CLOSE, 16);
 }
+/// Aberto (e não fechando)? Some(true) = menu de atalhos, Some(false) = converter (inspeção).
+pub fn open_kind() -> Option<bool> { let (h, closing, launch) = with(|r| (r.wnd, r.closing, r.launch)); (!h.is_invalid() && !closing && win::visible(h)).then_some(launch) }
 fn since(at: f64, ms: f64) -> f32 { ((anim_ms() - at) / ms).min(1.0) as f32 }
 impl Ring {
     fn picture(&self, th: &Theme) -> Res<Dib> {
@@ -206,7 +208,6 @@ fn render() {
     }
 }
 /// O anel de verdade para o tutorial: tema Classic, com um PSD escolhido e a primeira fatia acesa. Não mexe no menu aberto.
-#[allow(dead_code)] // o tutorial (tutorial.rs) usa
 pub fn sample(scale: f32) -> Res<Dib> {
     let sides = build(&[PathBuf::from(r"C:\campanha_verao.psd")]);
     draw::picture(&Look { sides: &sides, side: 0, hot: 0, launch: false, files: 1, s: scale.max(1.0), zoom: 1.0, hot_k: 1.0 }, &make_theme(ThemeMode::Classic, false))

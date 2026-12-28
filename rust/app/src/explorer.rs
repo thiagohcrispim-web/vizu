@@ -100,6 +100,8 @@ pub fn focused_file(list: HWND) -> Res<(PathBuf, Vec<PathBuf>)> {
         Ok((path, near))
     }
 }
+/// Solta a seleção da lista (inspeção).
+pub fn deselect(list: HWND) -> Res<()> { unsafe { view_for(list).ok_or_else(|| Error::msg("lista não encontrada"))?.SelectItem(std::ptr::null(), SVSI_DESELECTOTHERS.0 as u32)?; } Ok(()) }
 /// Na ordem padrão do Explorer (sem SVGIO_FLAG_VIEWORDER).
 pub fn selected(list: HWND) -> Res<Vec<PathBuf>> {
     let arr: Option<IShellItemArray> = view_for(list).and_then(|v| unsafe { v.GetItemObject(SVGIO_SELECTION) }.ok());
