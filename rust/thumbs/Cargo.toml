@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 vizu-core.workspace = true
 windows.workspace = true
 windows-core.workspace = true
+windows-numerics.workspace = true
 
 [lints]
 workspace = true

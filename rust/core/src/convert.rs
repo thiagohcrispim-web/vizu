@@ -1,15 +1,77 @@
-//! Imagem de qualquer arquivo e gravação simples. Fonte: Convert.h. Dono: A.
-//! Já portados: PdfWriter, rgb_bytes, export_size e target_size. Nomes de arquivo ficam em `text.rs`; ToDib é `Dib::from_bitmap`.
-use crate::{dib::Dib, error::Res, formats::{Info, Rendered}, not_ported, ops};
+//! Imagem de qualquer arquivo e gravação simples. Sem estado global: roda na thread da janela e nas de trabalho.
+//! Nomes de arquivo ficam em `text.rs`; o ToDib do C++ é `Dib::from_bitmap`.
+use crate::{canvas::wic, dib::Dib, error::Res, formats::{self, raster::frame_info, unreadable, Info, Rendered}, i18n::t, ops, text::{ext_of, hp}, win::open_stream};
 use std::path::Path;
+use windows::{core::{Interface, HSTRING, PCWSTR}, Win32::{Foundation::*, Graphics::{Gdi::{DeleteObject, HBITMAP}, Imaging::*}, System::{Com::*, Registry::*},
+    UI::Shell::{PropertiesSystem::*, *}}};
+
+/// Assume o HBITMAP devolvido pelo shell. O bool: tem transparência.
+fn from_shell(h: HBITMAP) -> Option<(Dib, bool)> {
+    let d = Dib::from_bitmap(h);
+    unsafe { let _ = DeleteObject(h.into()); }
+    let mut d = d?;
+    let a = prepare_alpha(&mut d);
+    Some((d, a))
+}
+fn shell_image(p: &Path, cx: u32, flags: SIIGBF) -> Res<(Dib, bool)> {
+    let size = SIZE { cx: cx as i32, cy: cx as i32 };
+    unsafe { from_shell(SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(&hp(p), None)?.GetImage(size, flags)?).ok_or_else(unreadable) }
+}
+/// Arquivos .ai modernos são PDF: o gerador de miniaturas de PDF do Windows (Edge/Acrobat) em alta resolução.
+fn pdf_handler_image(p: &Path, cx: u32) -> Option<(Dib, bool)> {
+    unsafe {
+        let read = |key: String| {
+            let mut b = [0u16; 256];
+            let mut n = size_of_val(&b) as u32;
+            (RegGetValueW(HKEY_CLASSES_ROOT, &HSTRING::from(key), PCWSTR::null(), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) == ERROR_SUCCESS).then(|| crate::text::from_wide(&b))
+        };
+        let provider = |base: &str| read(format!(r"{base}\ShellEx\{{e357fccd-a995-4576-b01f-234630154e96}}"));
+        let id = provider(".pdf").or_else(|| provider(&read(".pdf".into())?)).or_else(|| provider(r"SystemFileAssociations\.pdf"))?;
+        let tp: IThumbnailProvider = CoCreateInstance(&CLSIDFromString(&HSTRING::from(id)).ok()?, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER).ok()?;
+        let by_stream = || tp.cast::<IInitializeWithStream>()?.Initialize(&open_stream(p)?, STGM_READ.0);
+        let by_item = || tp.cast::<IInitializeWithItem>()?.Initialize(&SHCreateItemFromParsingName::<_, _, IShellItem>(&hp(p), None)?, STGM_READ.0);
+        let by_file = || tp.cast::<IInitializeWithFile>()?.Initialize(&hp(p), STGM_READ.0);
+        by_stream().or_else(|_| by_item()).or_else(|_| by_file()).ok()?;
+        let (mut bmp, mut kind) = (HBITMAP::default(), WTS_ALPHATYPE::default());
+        tp.GetThumbnail(cx, &mut bmp, &mut kind).ok()?;
+        from_shell(bmp)
+    }
+}
 
 /// Pelos decodificadores do Vizu ou, se não der, pelo Windows (JPG, PNG, HEIC...).
-pub fn render_file(_p: &Path, _cx: u32, _page: u32) -> Res<Rendered> { Err(not_ported!("convert::render_file")) }
+pub fn render_file(p: &Path, cx: u32, page: u32) -> Res<Rendered> {
+    let ext = ext_of(p);
+    let ours = if formats::handles(&ext) { Some(open_stream(p).map_err(Into::into).and_then(|s| formats::render(&s, &ext, cx, page, true))) } else { None };
+    let why = match ours { Some(Ok(r)) => return Ok(r), Some(Err(e)) => Some(e), None => None };
+    let one = |(dib, alpha)| Rendered { dib, alpha, pages: 1 };
+    if ext == ".ai" { if let Some(r) = pdf_handler_image(p, cx) { return Ok(one(r)); } }
+    shell_image(p, cx, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).map(one).map_err(|e| why.unwrap_or(e))
+}
 /// Ícone grande, para arquivos sem prévia.
-pub fn icon_image(_p: &Path) -> Res<Dib> { Err(not_ported!("convert::icon_image")) }
+pub fn icon_image(p: &Path) -> Res<Dib> { shell_image(p, 256, SIIGBF_ICONONLY).map(|r| r.0) }
 /// Só o que já está no cache de miniaturas do Windows (instantâneo). O bool: tem transparência.
-pub fn cached_thumb(_p: &Path) -> Res<(Dib, bool)> { Err(not_ported!("convert::cached_thumb")) }
-pub fn file_info(_p: &Path) -> Res<Info> { Err(not_ported!("convert::file_info")) }
+pub fn cached_thumb(p: &Path) -> Res<(Dib, bool)> { shell_image(p, 256, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY | SIIGBF_BIGGERSIZEOK) }
+
+/// Informações de qualquer arquivo, pelos leitores do Vizu ou pelo WIC.
+pub fn file_info(p: &Path) -> Res<Info> {
+    let ext = ext_of(p);
+    if formats::handles(&ext) { return formats::get_info(&open_stream(p)?, &ext); }
+    unsafe {
+        let f = wic()?;
+        let fr = f.CreateDecoderFromFilename(&hp(p), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let (w, h, dpi) = frame_info(&fr)?;
+        let mut i = Info { w, h, dpi, ..Default::default() };
+        let pf = fr.GetPixelFormat()?;
+        if let Ok(pi) = f.CreateComponentInfo(&pf).and_then(|c| c.cast::<IWICPixelFormatInfo2>()) {
+            let ch = pi.GetChannelCount().unwrap_or(0);
+            if ch > 0 { i.bits = pi.GetBitsPerPixel().unwrap_or(0) / ch; }
+            if ch >= 4 && (pf == GUID_WICPixelFormat32bppCMYK || pf == GUID_WICPixelFormat64bppCMYK) { i.color = "CMYK".into(); }
+            else if ch == 1 && pi.GetNumericRepresentation().is_ok_and(|r| r != WICPixelFormatNumericRepresentationIndexed) { i.color = t("Escala de cinza", "Grayscale", "Escala de grises").into(); }
+            else if ch >= 3 { i.color = if ch == 4 { "RGBA" } else { "RGB" }.into(); }
+        }
+        Ok(i)
+    }
+}
 /// Corrige alfa zerado ou não pré-multiplicado. true = há transparência.
 pub fn prepare_alpha(d: &mut Dib) -> bool {
     let px = d.pixels_mut();
@@ -19,7 +81,8 @@ pub fn prepare_alpha(d: &mut Dib) -> bool {
     else if !premul { px.chunks_exact_mut(4).for_each(|p| for i in 0..3 { p[i] = (p[i] as u32 * p[3] as u32 / 255) as u8; }); }
     any && translucent
 }
-pub fn jpeg_bytes(_d: &Dib, _quality: f32) -> Res<Vec<u8>> { Err(not_ported!("convert::jpeg_bytes")) }
+/// JPEG sobre branco. `quality` de 0 a 1.
+pub fn jpeg_bytes(d: &Dib, quality: f32) -> Res<Vec<u8>> { ops::encoded(d, ops::Format::Jpg, quality, 0.0) }
 
 /// Maior tamanho útil para exportar: o nativo, quando conhecido.
 pub fn export_size(i: &Info) -> u32 { if i.w > 0 && i.h > 0 && i.note.is_empty() { i.w.max(i.h).min(16384) } else { 4096 } }
