@@ -1,10 +1,10 @@
 // clip_store.rs - histórico da área de transferência: o que pode entrar, limites, busca e gravação cifrada (ClipStore.h).
 // Sem janela e sem ler a área de transferência (isso fica em app/clipboard.rs). Nada sai deste PC: a lista e cada imagem são
 // gravadas com a DPAPI (sealed.rs), e só este usuário do Windows consegue abrir. O formato do arquivo é o mesmo do C++.
-use crate::{canvas::{wic, PBGRA32}, sealed, text::{from_wide, hs, lower}};
+use crate::{canvas::{wic, PBGRA32}, sealed, text::{hs, lower}};
 use std::{fs, mem::size_of, path::{Path, PathBuf}};
 use windows::{core::PCWSTR, Win32::{
-    Foundation::LPARAM, Globalization::*, Graphics::{Gdi::{BITMAPFILEHEADER, BITMAPINFOHEADER, BI_BITFIELDS, BI_RGB}, Imaging::*},
+    Foundation::LPARAM, Globalization::*, Graphics::{Gdi::{BITMAPFILEHEADER, BITMAPINFOHEADER, BI_BITFIELDS}, Imaging::*},
     System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, UI::Shell::{SHCreateMemStream, StrStrIW}}};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -343,7 +343,7 @@ pub fn make_image(raw: &[u8], is_png: bool, it: &mut Item) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     fn text(t: &str) -> Item { Item { kind: type_of(t), text: t.encode_utf16().collect(), when: now(), app: "notepad".into(), ..Default::default() } }
-    fn shown(i: &Item) -> String { from_wide(&i.text) }
+    fn shown(i: &Item) -> String { crate::text::from_wide(&i.text) }
     fn has(v: &[u8], p: &[u8]) -> bool { v.windows(p.len()).any(|w| w == p) }
     struct Dir(PathBuf);
     impl Dir { fn new(n: &str) -> Self { let d = crate::text::temp_dir().join(format!("vizu-clip-{n}-{}", std::process::id())); let _ = fs::remove_dir_all(&d); Self(d) } }
@@ -409,7 +409,7 @@ mod tests {
         assert!(shown(&s.items[0]) == "https://vizu.app" && s.items.len() == 4, "o que atrasou entra na ordem da cópia");
     }
     fn dib() -> Vec<u8> { // 24 bits, 300 x 20
-        let mut d: Vec<u8> = [40u32, 300, 20, 1 | 24 << 16, BI_RGB.0, 0, 0, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut d: Vec<u8> = [40u32, 300, 20, 1 | 24 << 16, windows::Win32::Graphics::Gdi::BI_RGB.0, 0, 0, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
         d.extend(vec![0x40; 900 * 20]);
         d
     }
