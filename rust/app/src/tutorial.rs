@@ -2,7 +2,7 @@
 // Pular ou concluir grava REVISION: o tutorial só volta sozinho quando ela subir (função nova). Configurações › "Clique para ver o tutorial" abre de novo.
 use crate::{app, radial, settings, theme, wallcal, win::{self, Place, Window, HANDLED}};
 use std::cell::RefCell;
-use vizu_core::{canvas::Canvas, config::{self, lite}, dib::Dib, error::Res, i18n::{current, month_name, t, Lang}, reg::{read_dword, write_dword},
+use vizu_core::{canvas::Canvas, config::{self, lite}, dib::Dib, error::Res, i18n::{current, month_name, t, Lang}, reg::{read_dword, write_dword}, svg,
     ui::{hit, rect, rgb, rgba, target_props, Align, Color, Painter, Rect, Weight, BOLD, CENTER, LEFT, MEDIUM, NORMAL, RIGHT, SEMI_BOLD}};
 use windows::{core::{w, PCWSTR}, Win32::{Foundation::*, Graphics::{Direct2D::{Common::*, *}, DirectWrite::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 use windows_numerics::Vector2;
@@ -273,7 +273,7 @@ impl Sheet<'_> {
         self.fill([948.0, 252.0, 8.0, 8.0], 4.0, 0xFF3B30); self.text("00:03:42", [964.0, 238.0, 100.0, 36.0], 15.0, 0xFFFFFF, SEMI_BOLD, LEFT);
         self.grad([700.0, 310.0, 520.0, 200.0], 10.0, 135.0, &[(0.0, rgb(0xC9CED6)), (1.0, rgb(0x4A4F57))]);
         self.fill_a([720.0, 330.0, 72.0, 72.0], 12.0, 0x000000, 0.35);
-        self.icon("play", 741.0, 351.0, 30.0, 1.0);
+        if let Ok(g) = unsafe { self.p.rt.GetFactory() }.and_then(|f| svg::geometry(&f, "M8 5v14l11-7z", 30.0 * self.k / 24.0, self.ox + 741.0 * self.k, self.oy + 351.0 * self.k, true)) { self.p.fill_geometry(&g, rgb(0xFFFFFF)); } // não há "play" entre os ícones cheios
         self.text("Vizu Gravação 2026-11-28 14-32-05.mp4", [810.0, 340.0, 400.0, 20.0], 15.0, 0x141413, SEMI_BOLD, LEFT);
         self.text(t("Vídeos", "Videos", "Vídeos"), [810.0, 364.0, 200.0, 18.0], 13.0, 0x23272E, NORMAL, LEFT);
     }
