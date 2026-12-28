@@ -2,6 +2,7 @@
 // mod.rs: janela, foco e teclado. view.rs: desenho e peças. pages.rs: páginas. actions.rs: o que cada controle faz. texts.rs, ids.rs: textos e números.
 mod actions;
 mod ask_text;
+#[allow(dead_code)] // faixas de botões: os do meio são usados por conta (AI_EDGE0 + i)
 mod ids;
 mod pages;
 mod texts;

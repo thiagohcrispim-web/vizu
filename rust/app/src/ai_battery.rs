@@ -184,7 +184,6 @@ pub fn refresh_usage(notify: Target, force: bool) {
     });
 }
 fn due(now: u64, next: u64, force: bool) -> bool { if force { next == 0 || now + 240_000 >= next } else { now >= next } }
-pub fn reading() -> bool { BUSY.load(SeqCst) }
 
 /// "volta em 2 h 10", "volta seg 14:00"; vazio = não informado.
 pub fn reset_text(reset: u64) -> String { reset_text_at(reset, now_unix_ms()) }

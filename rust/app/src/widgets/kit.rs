@@ -22,7 +22,6 @@ pub fn focus_window(h: HWND) { unsafe { let _ = SetForegroundWindow(h); let _ = 
 /// "h:mm:ss" a partir de uma hora; antes, "mm:ss".
 pub fn duration(sec: i64) -> String { if sec >= 3600 { format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60) } else { format!("{:02}:{:02}", sec / 60, sec % 60) } }
 pub fn grow(r: Rect, g: f32) -> Rect { rect(r.left - g, r.top - g, r.right + g, r.bottom + g) }
-pub fn is_ctrl() -> bool { unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 } }
 
 /// Caixa de abrir ou salvar. `filter`: pares nome|máscara, "Aplicativos (*.exe)|*.exe". None = cancelou.
 pub fn pick_file(owner: HWND, filter: &str, save_as: Option<(&str, &str)>) -> Option<PathBuf> {

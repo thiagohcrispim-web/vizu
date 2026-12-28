@@ -1,11 +1,6 @@
 // main.rs - Vizu.exe: linha de comando, instância única, ordem de abertura e laço de mensagens (wWinMain do Vizu.cpp).
 // Mapa dos módulos, donos e convenções: rust/PORTING.md.
 #![windows_subsystem = "windows"]
-// Enquanto os módulos são portados, há função pública ainda sem quem a chame. O coordenador tira esta linha no fim.
-#![allow(dead_code)]
-
-/// Função sem retorno que ainda não existe: registra uma vez no erros.log. Com retorno, use `Err(not_ported!(...))`.
-macro_rules! pending { ($name:literal) => { { let _ = vizu_core::not_ported!($name); } }; }
 
 // base: só a base e o coordenador editam
 mod app;
