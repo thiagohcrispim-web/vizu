@@ -75,7 +75,6 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 - `jobs`: todo motivo de falha vai para o relatório de erros (o C++ perdia alguns).
 - Panic numa janela é registrado e o programa segue.
 - `clock::update` grava só as chaves que mudaram; o preset do C++ regrava todas, com os mesmos valores.
-- Enquanto D não porta `installer`, abrir o `Vizu.exe` em Rust fora da pasta de instalação mostra um erro e sai. Para testar, use `/settings`.
 
 **No wine**, o degradê dos cartões do Crispy sai laranja chapado. O C++ sai igual: não é erro da portagem.
 
@@ -89,20 +88,20 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 | 38–142 | base | portado | core/config.rs | struct Config, limites, gravar e ler |
 | 143–190 | base | portado | app/app.rs, app/batches.rs, app/toast.rs; o resto do estado está nos módulos de D | estado global, dividido por dono |
 | 191–207 | base | portado | app/theme.rs (default_font) | fonte padrão |
-| 208–399 | D | não portado | app/explorer.rs (class_of já está em app/win.rs) | lista em foco e seleção no Explorer |
-| 400–480 | D | não portado | app/preview.rs | thread de carga e cache |
+| 208–399 | D | portado | app/explorer.rs (class_of já está em app/win.rs) | lista em foco e seleção no Explorer |
+| 400–480 | D | portado | app/preview.rs | thread de carga e cache |
 | 481–505 | base | portado | core/win.rs (font_installed) | fontes instaladas |
-| 506–784 | D | não portado | app/preview.rs | tamanho, abrir, fechar, vizinhos |
+| 506–784 | D | portado | app/preview.rs | tamanho, abrir, fechar, vizinhos |
 | 785–861 | base | portado | app/batches.rs, app/toast.rs | estado da conversão e do aviso, ShowToast |
 | 862–883 | base | portado | app/updater.rs | CheckForUpdates |
-| 884–1035 | D | em parte | app/hotkeys.rs (log portado); OnHotkey dos globais em app/global_keys.rs | Alt segurado, teclas da prévia, eventos de foco |
-| 1036–1387 | D | não portado | app/preview.rs | desenho da prévia |
+| 884–1035 | D | portado | app/hotkeys.rs (log portado); OnHotkey dos globais em app/global_keys.rs | Alt segurado, teclas da prévia, eventos de foco |
+| 1036–1387 | D | portado | app/preview.rs | desenho da prévia |
 | 1388–1447 | base | portado | app/theme.rs | menus escuros, RainCfg, WallApply, ApplyTheme |
-| 1448–1662 | base | em parte | app/mainwnd.rs; pintura, mouse e WM_LOADED: app/preview.rs (D, não portado) | WndProc |
+| 1448–1662 | base | portado | app/mainwnd.rs; pintura, mouse e WM_LOADED: app/preview/ (D, portado) | WndProc |
 | 1663–1715 | base | portado | app/batches.rs | StartBatches, BaseJob |
-| 1716–1810 | D | não portado | app/zip.rs | compactar |
+| 1716–1810 | D | portado | app/zip.rs | compactar |
 | 1811–1829 | base | portado | app/batches.rs (kinds) | tipos da seleção |
-| 1830–2393 | D | não portado | app/radial.rs | menu circular do Alt |
+| 1830–2393 | D | portado | app/radial.rs | menu circular do Alt |
 | 2394–2555 | C | não portado | app/dialogs.rs | Redimensionar e Páginas |
 | 2556–2789 | C | não portado | app/crop.rs | editor de recorte |
 | 2790–2888 | base | portado | app/toast.rs | RevealOutputs, ToastProc |
@@ -115,12 +114,12 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 | 3195–5250 | C | não portado | app/settings.rs | caixas de texto, deslizantes, ações, busca, PaintSettings, SettingsProc, VizuDim |
 | 5251–5297 | base | portado | app/autostart.rs | atalhos .lnk |
 | 5298–5351 | base | portado | app/tray.rs | bandeja e reinício |
-| 5352–5461 | D | não portado | app/new_menu.rs | Novo > Pasta Padrão Maker |
-| 5462–5586 | D | não portado | app/diagnose.rs | /diag |
-| 5587–5839 | D | em parte | app/installer.rs (install_dir, running_installed e cleanup_old portados) | instalar, atualizar, desinstalar |
+| 5352–5461 | D | portado | app/new_menu.rs | Novo > Pasta Padrão Maker |
+| 5462–5586 | D | portado | app/diagnose.rs | /diag |
+| 5587–5839 | D | portado | app/installer.rs (install_dir, running_installed e cleanup_old portados) | instalar, atualizar, desinstalar |
 | 5840–5874 | base | portado | app/crash.rs | crash.log |
 | 5875–5890 | base | portado | app/main.rs (diag_context) | DiagContext |
-| 5891–5947 | D | não portado | app/self_test.rs | autoteste |
+| 5891–5947 | D | portado | app/self_test.rs | autoteste |
 | 5948–5965 | base | portado | app/reset.rs | ResetSettings |
 | 5966–6156 | base | portado | app/main.rs, core/cmdline.rs | wWinMain |
 
@@ -165,17 +164,17 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 | Inspect.inc.h | 565 | C | não portado | app/inspect.rs |
 | OcrUi.inc.h | 547 | C | não portado | app/ocr_ui.rs |
 | Tutorial.inc.h | 457 | C | não portado | app/tutorial.rs |
-| ClaudeHook.h | 257 | D | não portado | core/claude_hook.rs |
-| ClaudeUi.inc.h | 121 | D | não portado | app/claude_ui.rs |
-| DesignThumbs.cpp | 406 | D | em parte | thumbs/src/lib.rs (falta o painel Preview) |
-| Game.inc.h | 441 | D | não portado | app/game.rs |
-| Hearts.inc.h | 135 | D | não portado | app/hearts.rs |
-| InstallerUi.h | 293 | D | não portado | app/installer.rs |
-| Rain.inc.h | 625 | D | não portado | app/rain.rs |
-| Record.h | 479 | D | não portado | core/record.rs |
-| RecordUi.inc.h | 284 | D | não portado | app/record_ui.rs |
-| Update.h | 115 | D | em parte | core/update.rs (compare; HttpsGet: core/http.rs) |
-| VectorBundle.h | 232 | D | não portado | core/vector_bundle.rs |
+| ClaudeHook.h | 257 | D | portado | core/claude_hook.rs |
+| ClaudeUi.inc.h | 121 | D | portado | app/claude_ui.rs |
+| DesignThumbs.cpp | 406 | D | portado | thumbs/src/lib.rs |
+| Game.inc.h | 441 | D | portado | app/game.rs |
+| Hearts.inc.h | 135 | D | portado | app/hearts.rs |
+| InstallerUi.h | 293 | D | portado | app/installer.rs |
+| Rain.inc.h | 625 | D | portado | app/rain.rs |
+| Record.h | 479 | D | portado | core/record.rs |
+| RecordUi.inc.h | 284 | D | portado | app/record_ui.rs |
+| Update.h | 115 | D | portado | core/update.rs (compare; HttpsGet: core/http.rs) |
+| VectorBundle.h | 232 | D | portado | core/vector_bundle.rs |
 | Diag.h | 212 | base | portado | core/diag.rs |
 | Feather.h | 89 | base | portado | core/feather.rs, core/svg.rs |
 | Fonts.h | 77 | base | portado | core/fonts.rs |
