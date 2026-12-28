@@ -49,6 +49,8 @@ pub fn render_file(p: &Path, cx: u32, page: u32) -> Res<Rendered> {
 }
 /// Ícone grande, para arquivos sem prévia.
 pub fn icon_image(p: &Path) -> Res<Dib> { shell_image(p, 256, SIIGBF_ICONONLY).map(|r| r.0) }
+/// A miniatura que o Explorer entrega, com o cache do Windows (inspeção).
+pub fn shell_thumb(p: &Path) -> Res<Dib> { shell_image(p, 256, SIIGBF_THUMBNAILONLY).map(|r| r.0) }
 /// Só o que já está no cache de miniaturas do Windows (instantâneo). O bool: tem transparência.
 pub fn cached_thumb(p: &Path) -> Res<(Dib, bool)> { shell_image(p, 256, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY | SIIGBF_BIGGERSIZEOK) }
 
