@@ -1,8 +1,9 @@
 //! DesignThumbs.dll - miniaturas e painel de visualização (Alt+P) do Explorer. Fonte: DesignThumbs.cpp. Dono: D.
-//! Pronto: fábricas, registro e o provedor de miniaturas, que espera vizu_core::formats::render. Falta: o painel (Preview).
+//! Aqui: fábricas, registro e o provedor de miniaturas. O painel fica em preview.rs.
 //! Roda dentro do Explorer e do prevhost: nenhum panic pode sair daqui.
+mod preview;
 use std::{panic::{catch_unwind, AssertUnwindSafe}, sync::atomic::{AtomicIsize, Ordering::SeqCst}, cell::RefCell};
-use vizu_core::{formats, not_ported, reg::{set_str_at, str_at, HKEY_CURRENT_USER}, text::{ext_of, from_wide, hs}};
+use vizu_core::{formats, reg::{set_str_at, str_at, HKEY_CURRENT_USER}, text::{ext_of, from_wide, hs}};
 use windows::{core::{implement, IUnknown, Interface, Ref, Result, BOOL, GUID, HRESULT, HSTRING}, Win32::{Foundation::*, Graphics::Gdi::HBITMAP,
     System::{Com::*, LibraryLoader::*, Ole::SELFREG_E_CLASS, Registry::*}, UI::Shell::{*, PropertiesSystem::*}}};
 use std::{ffi::c_void, path::Path};
@@ -59,8 +60,7 @@ impl IClassFactory_Impl for Factory_Impl {
         unsafe { *out = std::ptr::null_mut(); }
         if outer.is_some() { return Err(CLASS_E_NOAGGREGATION.into()); }
         guard(|| {
-            if self.clsid == PREVIEW { return Err(not_ported!("thumbs::Preview").hresult().into()); }
-            let p: IUnknown = Provider { stream: RefCell::new(None), _alive: Alive::new() }.into();
+            let p: IUnknown = if self.clsid == PREVIEW { preview::Preview::new().into() } else { Provider { stream: RefCell::new(None), _alive: Alive::new() }.into() };
             unsafe { p.query(iid, out) }.ok()
         })
     }
@@ -89,13 +89,15 @@ fn class_key(id: &str) -> String { format!(r"Software\Classes\CLSID\{id}") }
 fn set(key: &str, name: &str, v: &str) -> bool { set_str_at(HKEY_CURRENT_USER, key, name, v) }
 fn changed() { unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None); } }
 
+/// A própria DLL, não o programa que a carregou.
+fn my_module() -> Option<HMODULE> {
+    let mut m = HMODULE::default();
+    unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, windows::core::PCWSTR(DllCanUnloadNow as *const () as _), &mut m) }.ok()?;
+    Some(m)
+}
 fn my_path() -> Option<String> {
-    unsafe {
-        let mut m = HMODULE::default();
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, windows::core::PCWSTR(DllCanUnloadNow as *const () as _), &mut m).ok()?;
-        let mut b = [0u16; 260];
-        (GetModuleFileNameW(Some(m), &mut b) > 0).then(|| from_wide(&b))
-    }
+    let mut b = [0u16; 260];
+    (unsafe { GetModuleFileNameW(my_module(), &mut b) } > 0).then(|| from_wide(&b))
 }
 /// Registro por usuário (HKCU): instala sem administrador.
 fn register() -> Option<()> {
@@ -133,6 +135,7 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT { match catch_unwind(unr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Ole::{IObjectWithSite, IOleWindow};
     fn factory(id: &GUID) -> IClassFactory { unsafe { let mut p = std::ptr::null_mut(); DllGetClassObject(id, &IClassFactory::IID, &mut p).ok().unwrap(); IClassFactory::from_raw(p) } }
     #[test]
     fn com_e_registro() {
@@ -160,6 +163,22 @@ mod tests {
         assert!(unsafe { t.GetThumbnail(64, &mut b, &mut a) }.is_err() && b.is_invalid());
         drop((t, i));
         assert_eq!(DllCanUnloadNow(), S_OK);
-        assert!(unsafe { factory(&PREVIEW).CreateInstance::<_, IPreviewHandler>(None) }.is_err()); // painel: quando for portado, troque este teste
+        // painel: as cinco interfaces, sem imagem dá erro e nada fica para trás
+        let v: IPreviewHandler = unsafe { factory(&PREVIEW).CreateInstance(None) }.unwrap();
+        assert_eq!(DllCanUnloadNow(), S_FALSE);
+        let (site, wnd) = (v.cast::<IObjectWithSite>().unwrap(), v.cast::<IOleWindow>().unwrap());
+        assert!(v.cast::<IPreviewHandlerVisuals>().is_ok() && v.cast::<IInitializeWithStream>().is_ok() && unsafe { wnd.GetWindow() }.is_err());
+        unsafe {
+            site.SetSite(&s).unwrap();
+            assert!(site.GetSite::<IStream>().is_ok());
+            site.SetSite(None).unwrap();
+            assert!(site.GetSite::<IStream>().is_err());
+            assert_eq!((Interface::vtable(&v).SetFocus)(v.as_raw()), S_FALSE);
+            v.cast::<IInitializeWithStream>().unwrap().Initialize(&s, 0).unwrap();
+            assert!(v.DoPreview().is_err());
+            v.Unload().unwrap();
+        }
+        drop((v, site, wnd));
+        assert_eq!(DllCanUnloadNow(), S_OK);
     }
 }
