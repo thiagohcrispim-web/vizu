@@ -514,6 +514,7 @@ fn ilha(v: &mut View) {
         })),
         dep(isle, row(rh, move |v, r| { v.label(r, t("Posição", "Position", "Posición"), t("Arraste a ilha para qualquer ponto da borda. Escolher aqui põe no meio", "Drag the island to any point of the edge. Choosing here centers it", "Arrastra la isla a cualquier punto del borde. Elegir aquí la centra")); v.seg(r, &[t("Topo", "Top", "Arriba"), t("Base", "Bottom", "Abajo"), t("Esquerda", "Left", "Izquierda"), t("Direita", "Right", "Derecha")], island::place().edge as usize, ISLE_EDGE0); })),
         dep(isle, row(rh, move |v, r| { v.label(r, t("Ocultar sozinha", "Auto-hide", "Ocultar automáticamente"), t("Some e volta quando o cursor chega à borda", "Hides and comes back when the cursor reaches the edge", "Se oculta y vuelve cuando el cursor llega al borde")); v.toggle(TOG_ISLE_HIDE, r, island::hides()); })),
+        dep(isle, row(rh, move |v, r| { v.label(r, t("Abrir a ilha", "Open the island", "Abrir la isla"), ""); v.seg(r, &[t("Ao clicar", "On click", "Al hacer clic"), t("Ao passar o cursor", "On hover", "Al pasar el cursor")], island_open::hover() as usize, ISLE_OPEN0); })),
         dep(isle, row(rh, move |v, r| { // um botão por monitor, o principal primeiro; pode escolher mais de um
             let mons = island::monitors();
             let n = mons.len().min(4);

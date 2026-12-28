@@ -506,12 +506,14 @@ mod tests {
     }
     #[test]
     fn todo_controle_faz_algo() { // número novo sem ação passaria despercebido
-        let src = include_str!("actions.rs");
-        for l in include_str!("ids.rs").split("pub const ").skip(1) {
-            let n = l.split(':').next().unwrap();
-            let base = n.trim_end_matches(|c: char| c.is_ascii_digit());
-            assert!(n.ends_with("_PLUS") || src.contains(n) || src.contains(&format!("{base}0..=")), "{n} sem ação");
+        let ids: Vec<(&str, i32)> = include_str!("ids.rs").split("pub const ").skip(1).filter_map(|l| { let (n, v) = l.split_once(": i32 = ")?; Some((n, v.split(';').next()?.parse().ok()?)) }).collect();
+        let word = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
+        let src = include_str!("actions.rs").split("#[cfg(test)]").next().unwrap();
+        let mut done: Vec<i32> = src.split(word).filter_map(|w| ids.iter().find(|x| x.0 == w)).map(|x| x.1).collect();
+        for w in src.split(|c: char| word(c) && c != '.' && c != '=').filter(|w| w.contains("..=")) {
+            if let Some((a, b)) = w.split_once("..=") { if let (Some(a), Some(b)) = (ids.iter().find(|x| x.0 == a), ids.iter().find(|x| x.0 == b)) { done.extend(a.1..=b.1); } }
         }
+        let missing: Vec<_> = ids.iter().filter(|x| !x.0.ends_with("_PLUS") && !done.contains(&x.1)).map(|x| x.0).collect();
+        assert_eq!(missing, ["SYS_TOGGLE", "RAIN_ENABLED", "SEC_RAIN"]); // no C++ também não têm linha na tela
     }
-    // Sem linha na tela ou dentro de uma faixa: SYS_TOGGLE, RAIN_ENABLED, SEC_RAIN, LANG_EN.
 }
