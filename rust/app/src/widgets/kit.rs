@@ -84,3 +84,8 @@ pub fn clipped(rt: &ID2D1RenderTarget, clip: &ID2D1Geometry, f: impl FnOnce()) {
     }
     drop(std::mem::ManuallyDrop::into_inner(o.geometricMask));
 }
+/// Camada com opacidade; termine com PopLayer.
+pub fn push_opacity(rt: &ID2D1RenderTarget, k: f32) {
+    let o = D2D1_LAYER_PARAMETERS { contentBounds: rect(-1e9, -1e9, 1e9, 1e9), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: Matrix3x2::identity(), opacity: k, ..Default::default() };
+    unsafe { rt.PushLayer(&o, None); }
+}
