@@ -43,6 +43,11 @@ fn main() {
     for (id, f) in [(40, "Inter-400.otf"), (41, "Inter-500.otf"), (42, "Inter-600.otf"), (43, "Inter-700.otf"), (44, "SpaceGrotesk-500.ttf"), (45, "SpaceGrotesk-700.ttf")] {
         t += &format!("{id} RCDATA \"{}\"\n", raiz.join("fonts").join(f).display());
     }
+    // Modelo do PPTX e motor de PDF, com os números do Vizu.rc.
+    for (id, f) in [(320, "pptx/slideMaster1.xml"), (321, "pptx/slideLayout1.xml"), (322, "pptx/theme1.xml"), (323, "pptx/defaultTextStyle.xml"), (330, "build/pdfium.dll.gz")] {
+        if raiz.join(f).exists() { t += &format!("{id} RCDATA \"{}\"\n", raiz.join(f).display()); }
+        println!("cargo:rerun-if-changed={}", raiz.join(f).display());
+    }
     fs::write(out.join("fontes.rc"), t).unwrap();
     let res = out.join("fontes.res.o");
     roda(Command::new("x86_64-w64-mingw32-windres").arg(out.join("fontes.rc")).args(["-O", "coff", "-o"]).arg(&res));
