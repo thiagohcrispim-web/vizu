@@ -59,11 +59,12 @@ fn build(entries: &[Entry]) -> windows::core::Result<HMENU> {
     }
 }
 /// Menu no ponto do mouse; 0 = nada escolhido. As mensagens da janela continuam correndo enquanto ele está aberto.
-pub fn popup(h: HWND, entries: &[Entry]) -> usize {
+pub fn popup(h: HWND, entries: &[Entry]) -> usize { unsafe { let _ = SetForegroundWindow(h); } popup_quiet(h, entries) }
+/// O mesmo sem tirar o foco de quem está digitando em outro programa: não fecha sozinho com um clique fora, quem chama cuida (EndMenu).
+pub fn popup_quiet(h: HWND, entries: &[Entry]) -> usize {
     let Ok(m) = build(entries) else { return 0 };
     let p = win::cursor();
     unsafe {
-        let _ = SetForegroundWindow(h);
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, h, None);
         let _ = DestroyMenu(m);
         c.0 as usize

@@ -457,6 +457,13 @@ pub fn open() -> Res<()> {
     set_timer(wnd);
     Ok(())
 }
+/// Abre num dia, com ele já no formulário se nada estiver em edição.
+pub fn open_at(day: i64) -> Res<()> {
+    open()?;
+    upd(|u| { u.day = day; if u.edit.is_none() { u.text[1] = dm(day); } });
+    repaint();
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
