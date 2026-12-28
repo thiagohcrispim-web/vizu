@@ -25,15 +25,20 @@ pub fn base_job() -> Job {
     Job { quality: c.quality as f32 / 100.0, webp_quality: c.webp_quality as f32 / 100.0, dpi: if c.dpi300 { 300 } else { 72 }, pdf_raw: c.pdf_raw, text_to_paths: c.vector_text_paths, ..Default::default() }
 }
 pub fn start_one(files: Vec<PathBuf>, job: Job, label: &str) { start(vec![Batch { files, job }], label); }
-pub fn start(batches: Vec<Batch>, label: &str) {
-    if busy() { return toast::show(t("Aguarde", "Please wait", "Espera"), t("Já há uma conversão em andamento.", "A conversion is already running.", "Ya hay una conversión en curso."), 3000, State::Busy); }
-    let total: usize = batches.iter().map(|b| b.files.len()).sum();
-    if total == 0 { return; }
+/// Marca o trabalho em andamento e mostra "Preparando…"; quem começa posta msg::CONV_DONE no fim. false = já há um, ou nada a fazer.
+pub fn begin(label: &str, total: usize) -> bool {
+    if busy() { toast::show(t("Aguarde", "Please wait", "Espera"), t("Já há uma conversão em andamento.", "A conversion is already running.", "Ya hay una conversión en curso."), 3000, State::Busy); return false; }
+    if total == 0 { return false; }
     NOW.set(Some(Progress { done: 0, total: total as u32, label: label.into() }));
     toast::set_action(Action::Nothing);
     toast::set_progress(0, total as u32, "");
     island::render_all();
     toast::show(label, t("Preparando…", "Preparing…", "Preparando…"), 0, State::Busy);
+    true
+}
+pub fn start(batches: Vec<Batch>, label: &str) {
+    let total: usize = batches.iter().map(|b| b.files.len()).sum();
+    if !begin(label, total) { return; }
     let wnd = app::main_target();
     std::thread::spawn(move || {
         let _com = Com::sta();
