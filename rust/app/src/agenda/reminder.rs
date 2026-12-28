@@ -138,6 +138,7 @@ mod tests {
     }
     #[test]
     fn desenha() {
+        let _r = vizu_core::testutil::IsolatedRegistry::new(); // lê o tema, e o d3d do wine não aguenta duas threads desenhando
         let _com = vizu_core::win::Com::sta();
         for (level, left) in [(10, 10), (5, 1), (0, 0)] {
             let (d, b) = draw(&item(0, 7), level, left, 100.0, Some(0), 1.0).unwrap();
