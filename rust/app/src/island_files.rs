@@ -371,4 +371,24 @@ mod tests {
         assert_eq!((format_at(1, 1), format_at(2, 4), formats_for(0), formats_for(1), formats_for(2)), (Format::Pdf, Format::Webp, 0, 1, 4));
         for p in [a, b, c] { let _ = std::fs::remove_file(p); }
     }
+    #[test]
+    fn recebe_sem_nunca_mover() {
+        let _r = vizu_core::testutil::IsolatedRegistry::new();
+        let _com = Com::sta();
+        let p = temp_dir().join("vizu-teste-solta.png");
+        std::fs::write(&p, b"x").unwrap();
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(&hp(&p), None).unwrap() };
+        let o: IDataObject = unsafe { item.BindToHandler(None, &BHID_DataObject).unwrap() };
+        let same = |v: &[PathBuf]| v.len() == 1 && eq_ignore_case(&name_of(&v[0]), "vizu-teste-solta.png");
+        assert!(same(&dropped(Some(&o))));
+        let t = IDropTarget::from(Drop { h: HWND::default(), help: None });
+        let enter = |allowed| { let mut e = allowed; unsafe { t.DragEnter(&o, MK_LBUTTON, POINTL { x: 5, y: 5 }, &mut e).unwrap(); } e };
+        assert_eq!((enter(DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK), enter(DROPEFFECT_MOVE | DROPEFFECT_LINK), enter(DROPEFFECT_MOVE)), (DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE));
+        assert!(receiving(HWND::default()) && can() == 2);
+        unsafe { t.DragLeave().unwrap(); }
+        assert!(!receiving(HWND::default()));
+        vizu_core::reg::write_dword("IslandDrop", 0); // desligado nos ajustes: não aceita nada
+        assert_eq!(enter(DROPEFFECT_COPY), DROPEFFECT_NONE);
+        let _ = std::fs::remove_file(p);
+    }
 }
