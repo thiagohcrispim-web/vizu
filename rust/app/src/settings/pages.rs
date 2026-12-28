@@ -232,12 +232,12 @@ fn relogio(v: &mut View, k: &Opts) {
     adv.push(row(rh, move |v, r| { v.label(r, t("Anexar à barra de tarefas", "Attach to the taskbar", "Anclar a la barra de tareas"), t("O relógio do Windows some enquanto estiver anexado", "The Windows clock hides while attached", "El reloj de Windows se oculta mientras esté anclado")); v.toggle(CLOCK_DOCK, r, k.docked); }));
     adv.push(row(rh, move |v, r| { v.label(r, t("Ativar Roubo de tempo", "Enable Time theft", "Activar Robo de tiempo"), t("Caveira: conta quem te interrompeu", "Skull: counts who interrupted you", "Calavera: cuenta quién te interrumpió")); v.toggle(THEFT_ON, r, k.theft_on); }));
     if k.theft_on {
-        adv.push(row(rh, move |v, r| { v.label(r, t("Histórico", "History", "Historial"), t("Hoje e últimos 7 dias", "Today and last 7 days", "Hoy y últimos 7 días")); v.pill(r, THEFT_HIST, t("Abrir", "Open", "Abrir"), 0); }));
+        adv.push(sub(row(rh, move |v, r| { v.label(r, t("Histórico", "History", "Historial"), t("Hoje e últimos 7 dias", "Today and last 7 days", "Hoy y últimos 7 días")); v.pill(r, THEFT_HIST, t("Abrir", "Open", "Abrir"), 0); })));
     }
     adv.push(row(rh, move |v, r| { v.label(r, t("Ativar Foco · Pomodoro", "Enable Focus · Pomodoro", "Activar Enfoque · Pomodoro"), t("Foco e pausa por cores", "Focus and break by color", "Enfoque y pausa por colores")); v.toggle(FOCO_ON, r, k.pomo_on); }));
     if k.pomo_on {
-        adv.push(row(rh, move |v, r| { v.label(r, t("Tempos", "Times", "Tiempos"), t("Foco · pausa · pausa longa, em minutos", "Focus · break · long break, in minutes", "Enfoque · pausa · pausa larga, en minutos")); v.seg(r, &["25 · 5 · 15", "50 · 10 · 20", "15 · 3 · 10"], k.pomo_times as usize, POMO_T0); }));
-        adv.push(row(rh, move |v, r| {
+        adv.push(sub(row(rh, move |v, r| { v.label(r, t("Tempos", "Times", "Tiempos"), t("Foco · pausa · pausa longa, em minutos", "Focus · break · long break, in minutes", "Enfoque · pausa · pausa larga, en minutos")); v.seg(r, &["25 · 5 · 15", "50 · 10 · 20", "15 · 3 · 10"], k.pomo_times as usize, POMO_T0); })));
+        adv.push(sub(row(rh, move |v, r| {
             v.label(r, t("Cores do Pomodoro", "Pomodoro colors", "Colores del Pomodoro"), t("Foco / pausa", "Focus / break", "Enfoque / pausa"));
             let (s, b) = (v.c.s, v.rbox(r, 150.0 * v.c.s, 30.0));
             let cy = (b.top + b.bottom) / 2.0;
@@ -252,7 +252,7 @@ fn relogio(v: &mut View, k: &Opts) {
                 if sel || hh { v.p.stroke(all, 15.0 * s, if sel { v.th.text } else { v.th.text2 }, 1.4 * s); }
             }
             v.grp = 0;
-        }));
+        })));
     }
     v.advanced(&mut rows, SEC_TIME, adv);
     v.section("", rows, false);

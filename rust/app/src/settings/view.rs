@@ -33,6 +33,8 @@ pub struct Row<'r> { h: f32, k: f32, off: bool, draw: Box<dyn Fn(&mut View, Rect
 pub fn row<'r>(h: f32, draw: impl Fn(&mut View, Rect) + 'r) -> Row<'r> { Row { h, k: 1.0, off: false, draw: Box::new(draw) } }
 /// Linha que depende de outra ligada.
 pub fn dep(on: bool, r: Row) -> Row { Row { off: !on, ..r } }
+/// Linha que pertence à de cima (recuada).
+pub fn sub(r: Row) -> Row { let Row { h, k, off, draw } = r; Row { h, k, off, draw: Box::new(move |v, q| draw(v, rect(q.left + 16.0 * v.c.s, q.top, q.right, q.bottom))) } }
 
 struct Label { r: Rect, title: String, tip: String, crumb: String }
 pub struct View<'a> {
