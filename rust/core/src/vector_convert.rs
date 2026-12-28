@@ -1,6 +1,6 @@
 //! CDR/SVG para SVG/EPS pelo Inkscape embutido, com auditoria do resultado. Nunca parte de uma imagem de prévia.
 use crate::{error::{Error, Res}, i18n::t, reg, text::{ext_of, hp, is_file, temp_dir}, tf, win::Handle};
-use std::{collections::{BTreeMap, BTreeSet}, env, ffi::{OsStr, OsString}, fs, io::Write, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, env, ffi::{OsStr, OsString}, fs, io::Write, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use windows::{core::{w, Interface, PCWSTR, PWSTR}, Win32::{Data::Xml::XmlLite::*, Foundation::*, Security::SECURITY_ATTRIBUTES, Storage::FileSystem::*, System::{JobObjects::*, Threading::*}}};
 
 pub fn is_input(p: &Path) -> bool { matches!(ext_of(p).as_str(), ".cdr" | ".svg") }
@@ -286,6 +286,7 @@ pub fn convert(src: &Path, dst: &Path, eps: bool, curves: bool) -> Res<()> {
 mod tests {
     use super::*;
     use crate::{testutil::IsolatedRegistry, win::Com};
+    use std::os::windows::ffi::OsStringExt;
     #[test]
     fn auditoria_svg() {
         let _c = Com::sta();
