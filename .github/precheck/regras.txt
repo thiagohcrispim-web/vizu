@@ -395,3 +395,9 @@ arquivos: Vizu.cpp
 proibido: ExitProcess\(0\);
 motivo: ExitProcess mata as threads e depois roda os destrutores globais; o do motor de música espera para sempre uma thread que já não existe. O Vizu travava ao fechar e ao atualizar com a ilha ou o widget de música ligados
 origem: v20.3.0 (atualização pelo ícone da bandeja travava)
+
+id: agenda-avisa-todos-os-niveis
+arquivos: Agenda.inc.h
+proibido: for \(int j = k \+ 1; j < 3; \+\+j\) g_remFired\.insert
+motivo: o aviso de 10 min marcava os de 5 min e "na hora" como já dados, e eles nunca apareciam. Um aviso só dispensa os que vêm antes dele (j < k)
+origem: v20.3.1 (visto ao reescrever a agenda em Rust)
