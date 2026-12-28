@@ -300,4 +300,30 @@ mod tests {
         assert!(a == 255 && r > 245 && g.abs_diff(102) < 8 && b.abs_diff(51) < 8, "fatia ativa: {r} {g} {b} {a}");
         assert!(r2.abs_diff(74) < 8 && g2.abs_diff(79) < 8 && b2.abs_diff(87) < 8, "disco: {r2} {g2} {b2}");
     }
+    /// Cada fatia que converte, com arquivos de verdade: sai arquivo novo e o original fica igual.
+    #[test]
+    fn fatias_convertem() {
+        let _r = IsolatedRegistry::new();
+        i18n::set_override(Some(i18n::Lang::Pt));
+        let _com = vizu_core::win::Com::sta();
+        let dir = std::env::temp_dir().join("vizu-roda");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, data, slices) in [
+            ("ação.png", &include_bytes!("../../../../jogo/tobias.png")[..], 9), ("b.cdr", include_bytes!("../../../../tests/fixtures/fdo65220-2.cdr"), 10), ("c.otf", include_bytes!("../../../../fonts/Inter-400.otf"), 6),
+        ] {
+            let f = dir.join(name);
+            std::fs::write(&f, data).unwrap();
+            let mut ran = 0;
+            for i in build(&[f.clone()]).into_iter().flat_map(|s| s.items) {
+                let (Act::Run(j, _) | Act::RunFormat(j)) = i.act else { continue };
+                let o = vizu_core::jobs::run(&[f.clone()], &j, &mut |_, _| ());
+                assert!(o.failed == 0 && !o.outputs.is_empty() && o.outputs.iter().all(|p| p != &f && p.metadata().is_ok_and(|m| m.len() > 0)), "{name} {}: {o:?}", i.label);
+                ran += 1;
+            }
+            assert_eq!(ran, slices, "{name}");
+            assert_eq!(std::fs::read(&f).unwrap(), data);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
