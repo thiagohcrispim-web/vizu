@@ -8,6 +8,7 @@ mod texts;
 mod view;
 
 use crate::{app, global_keys::{self, Clash, KEYS}, win::{self, Window, HANDLED}};
+pub use actions::{ring_app, RING_APPS};
 use ids::*;
 use std::cell::{Cell, RefCell};
 use texts::*;
