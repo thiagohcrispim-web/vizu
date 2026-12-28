@@ -102,16 +102,16 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 | 1716–1810 | D | portado | app/zip.rs | compactar |
 | 1811–1829 | base | portado | app/batches.rs (kinds) | tipos da seleção |
 | 1830–2393 | D | portado | app/radial.rs | menu circular do Alt |
-| 2394–2555 | C | não portado | app/dialogs.rs | Redimensionar e Páginas |
-| 2556–2789 | C | não portado | app/crop.rs | editor de recorte |
+| 2394–2555 | C | portado | app/dialogs.rs | Redimensionar e Páginas |
+| 2556–2789 | C | portado | app/crop.rs | editor de recorte |
 | 2790–2888 | base | portado | app/toast.rs | RevealOutputs, ToastProc |
 | 2889–2917 | base | portado | app/main.rs, app/theme.rs, app/mainwnd.rs | includes dos .inc.h, tema e saída da Limpeza |
-| 2918–3038 | C | não portado | app/settings.rs | ids, estado, histórico de páginas |
+| 2918–3038 | C | portado | app/settings/ | ids, estado, histórico de páginas |
 | 3039–3109 | base | portado | app/global_keys.rs | atalhos globais, nome da tecla |
-| 3110–3133 | C | não portado | app/settings.rs (usa global_keys::set, register e unregister) | captura da tecla na página Teclado |
+| 3110–3133 | C | portado | app/settings/ (usa global_keys::set, register e unregister) | captura da tecla na página Teclado |
 | 3134–3179 | base | portado | app/presets.rs | ApplyPreset, DetectPreset, LoadPreset |
-| 3180–3194 | C | não portado | app/settings.rs (chama presets::touched) | quais opções tiram do preset; versão curta |
-| 3195–5250 | C | não portado | app/settings.rs | caixas de texto, deslizantes, ações, busca, PaintSettings, SettingsProc, VizuDim |
+| 3180–3194 | C | portado | app/settings/ (chama presets::touched) | quais opções tiram do preset; versão curta |
+| 3195–5250 | C | portado | app/settings/ | caixas de texto, deslizantes, ações, busca, PaintSettings, SettingsProc, VizuDim |
 | 5251–5297 | base | portado | app/autostart.rs | atalhos .lnk |
 | 5298–5351 | base | portado | app/tray.rs | bandeja e reinício |
 | 5352–5461 | D | portado | app/new_menu.rs | Novo > Pasta Padrão Maker |
@@ -156,14 +156,14 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 | MusicUi.inc.h | 374 | B | não portado | app/music_ui.rs |
 | WallCal.inc.h | 406 | B | não portado | app/wallcal.rs |
 | Widgets.inc.h | 758 | B | não portado | app/widgets.rs |
-| Clean.h | 668 | C | não portado | core/clean.rs (discos: core/disks.rs, portado) |
-| CleanTargets.h | 75 | C | não portado | core/clean_targets.rs |
-| CleanUi.inc.h | 1010 | C | em parte | app/clean_ui.rs (paleta, caixa e botão: core/ui/kit.rs, portados) |
-| ClipStore.h | 377 | C | não portado | core/clip_store.rs (cifra: core/sealed.rs, portado) |
-| Clipboard.inc.h | 488 | C | não portado | app/clipboard.rs |
-| Inspect.inc.h | 565 | C | não portado | app/inspect.rs |
-| OcrUi.inc.h | 547 | C | não portado | app/ocr_ui.rs |
-| Tutorial.inc.h | 457 | C | não portado | app/tutorial.rs |
+| Clean.h | 668 | C | portado | core/clean.rs (discos: core/disks.rs, portado) |
+| CleanTargets.h | 75 | C | portado | core/clean_targets.rs |
+| CleanUi.inc.h | 1010 | C | portado | app/clean_ui.rs (paleta, caixa e botão: core/ui/kit.rs, portados) |
+| ClipStore.h | 377 | C | portado | core/clip_store.rs (cifra: core/sealed.rs, portado) |
+| Clipboard.inc.h | 488 | C | portado | app/clipboard.rs |
+| Inspect.inc.h | 565 | C | portado | app/inspect.rs |
+| OcrUi.inc.h | 547 | C | portado | app/ocr_ui.rs |
+| Tutorial.inc.h | 457 | C | portado | app/tutorial.rs |
 | ClaudeHook.h | 257 | D | portado | core/claude_hook.rs |
 | ClaudeUi.inc.h | 121 | D | portado | app/claude_ui.rs |
 | DesignThumbs.cpp | 406 | D | portado | thumbs/src/lib.rs |
