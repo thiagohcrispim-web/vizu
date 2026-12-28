@@ -657,7 +657,7 @@ impl View<'_> {
         let ib = rect(d.left + ix, y, d.left + ix + 24.0 * s, y + 24.0 * s);
         self.p.fill(ib, R_CONTROL * s * 0.625, Color { a: if dark { 0.14 } else { 0.18 }, ..c.accent });
         self.p.feather(icon, ib, 12.0 * s, if dark { th.text } else { c.accent }, 2.0);
-        let tx = ib.right + 14.0 * s;
+        let tx = ib.right + 13.992 * s;
         text_in(&self.p, &title, rect(tx, y, d.right - ix, y + 39.0 * s), TITLE * 0.95, th.text, BOLD, LEFT, HEAD);
         para(&self.p, tx, y + 45.0 * s, d.right - ix - tx, true);
         y += texts + 16.0 * s;
