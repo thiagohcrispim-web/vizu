@@ -181,4 +181,31 @@ mod tests {
         drop((v, site, wnd));
         assert_eq!(DllCanUnloadNow(), S_OK);
     }
+    /// Miniaturas de verdade pelo COM, como o Explorer faz; arquivo cortado ou estragado dá erro, nunca derruba o processo.
+    #[test]
+    fn miniaturas() {
+        let thumb = |data: &[u8], want: u32| unsafe {
+            let t: IThumbnailProvider = factory(&THUMBS).CreateInstance(None).unwrap();
+            t.cast::<IInitializeWithStream>().unwrap().Initialize(&SHCreateMemStream(Some(data)).unwrap(), 0).unwrap();
+            let (mut b, mut a) = (HBITMAP::default(), WTS_ALPHATYPE::default());
+            t.GetThumbnail(want, &mut b, &mut a).ok()?;
+            let d = vizu_core::dib::Dib::from_bitmap(b).unwrap();
+            let _ = windows::Win32::Graphics::Gdi::DeleteObject(b.into());
+            Some(d)
+        };
+        let com = vizu_core::win::Com::sta();
+        let cdr = include_bytes!("../../../tests/fixtures/fdo65220-2.cdr").as_slice();
+        let d = thumb(cdr, 96).expect("CDR");
+        assert!(d.w.max(d.ht) <= 96 && d.w.min(d.ht) > 8, "{d:?}");
+        assert!(d.pixels().chunks_exact(4).any(|p| p != &d.pixels()[..4])); // não saiu em branco
+        for bad in [cdr, include_bytes!("../../../tests/fixtures/EDB-35217-1.cdr")] {
+            for k in 0..12 {
+                let mut v = bad[..bad.len() * (k + 1) / 12].to_vec();
+                for i in (k * 37..v.len()).step_by(997) { v[i] ^= 0x5A; }
+                let _ = thumb(&v, 64);
+            }
+        }
+        assert_eq!(DllCanUnloadNow(), S_OK);
+        drop(com);
+    }
 }
