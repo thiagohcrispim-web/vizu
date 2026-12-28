@@ -1,0 +1,9 @@
+# Alvo único: Windows x64 pelo MinGW, igual ao build.sh do C++. Os testes rodam no wine.
+[build]
+target = "x86_64-pc-windows-gnu"
+target-dir = "../build/rust" # build/ já é ignorado pelo git e pelo pré-teste
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+runner = "./wine-run.sh"
+rustflags = ["-C", "target-cpu=x86-64-v2", "-C", "target-feature=+crt-static"]

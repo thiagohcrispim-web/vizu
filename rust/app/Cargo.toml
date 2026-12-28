@@ -1,0 +1,15 @@
+[package]
+name = "vizu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vizu-core.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
+
+[lints]
+workspace = true
