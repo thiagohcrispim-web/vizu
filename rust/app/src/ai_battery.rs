@@ -7,6 +7,7 @@
 //!   Claude:  .claude\.credentials.json (claudeAiOauth.accessToken, expiresAt em ms) -> api.anthropic.com/api/oauth/usage
 //!   ChatGPT: .codex\auth.json (tokens.access_token, tokens.account_id) -> chatgpt.com/backend-api/wham/usage
 mod bat;
+#[allow(unused_imports)] // diag_markdown: a Inspeção chama
 pub use bat::{devices, diag_markdown, icon, refresh as refresh_batteries, scanning, Device};
 use crate::ai_notch;
 use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex, MutexGuard}};

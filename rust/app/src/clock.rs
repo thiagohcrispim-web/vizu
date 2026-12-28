@@ -351,7 +351,7 @@ fn click(b: Btn) {
 // Anexado à barra: quando o Windows traz a barra de tarefas para a frente (Win+D, trocar de janela, print, Alt+Tab...)
 // ela cobriria a caixa até o próximo segundo. A caixa volta para cima na hora, por eventos do Windows, e só quando a barra
 // está mesmo por cima dela (sem isso, o próprio SetWindowPos geraria eventos sem fim).
-fn covered(h: HWND) -> bool {
+pub fn covered(h: HWND) -> bool {
     let me = win::window_rect(h);
     let mut next = unsafe { GetWindow(h, GW_HWNDPREV) };
     while let Ok(w) = next {
@@ -367,9 +367,12 @@ fn raise() {
 unsafe extern "system" fn z_event(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) { let _ = std::panic::catch_unwind(raise); }
 fn hooks(on: bool) {
     for k in HOOKS.take() { if !k.is_invalid() { unsafe { let _ = UnhookWinEvent(k); } } }
-    if !on { return; }
-    HOOKS.set([(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER)]
-        .map(|(a, b)| unsafe { SetWinEventHook(a, b, None, Some(z_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) }));
+    if on { HOOKS.set(order_hooks(z_event)); }
+}
+/// Avisa quando a ordem das janelas pode ter mudado (os widgets anexados também usam).
+pub fn order_hooks(f: unsafe extern "system" fn(HWINEVENTHOOK, u32, HWND, i32, i32, u32, u32)) -> [HWINEVENTHOOK; 3] {
+    [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER)]
+        .map(|(a, b)| unsafe { SetWinEventHook(a, b, None, Some(f), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) })
 }
 /// Acorda só na virada do segundo: sem tique de 200 ms parado.
 fn set_timer(h: HWND) { let now = tick(); win::timer(h, 1, (now.div_ceil(1000) * 1000 - now + 1).min(1000) as u32); }

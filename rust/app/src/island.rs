@@ -53,3 +53,5 @@ pub fn toggle_monitor(i: usize) {
     else { keys.retain(|k| *k != m.key()); }
     write_str("IslandMonitors", &keys.join(";"));
 }
+/// A ilha mostra a música agora (ou pode mostrar a qualquer momento).
+pub fn wants_music() -> bool { on() && live() }
