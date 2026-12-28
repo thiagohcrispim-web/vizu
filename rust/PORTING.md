@@ -128,21 +128,21 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 
 | Arquivo | Linhas | Dono | Situação | Onde fica em Rust |
 |---|--:|---|---|---|
-| CdrVector.h | 924 | A | em parte | core/cdr.rs (is_cdr) e core/native/cdr_shim.cc |
-| ColorInfo.h | 106 | A | não portado | core/color_info.rs |
-| Convert.h | 333 | A | em parte | core/convert.rs (PdfWriter, alfa e tamanhos portados) |
-| Extras.h | 203 | A | em parte | core/extras.rs |
-| Formats.h | 1381 | A | em parte | core/formats.rs (listas de extensões portadas) |
-| Ocr.h | 231 | A | não portado | core/ocr.rs |
-| Office.h | 218 | A | em parte | core/office.rs |
-| Ops.h | 324 | A | em parte | core/ops.rs |
-| PaletteFont.h | 278 | A | não portado | core/palette_font.rs |
-| Pantone.h | 1839 | A | não portado | core/pantone.rs (é uma tabela: gere com script) |
-| Pdf.h | 201 | A | não portado | core/pdf.rs, core/pdfium.rs |
-| PdfEdit.h | 535 | A | em parte | core/pdf_edit.rs |
-| PdfPptx.h | 886 | A | não portado | core/pdf_pptx.rs |
-| VectorConvert.h | 368 | A | em parte | core/vector_convert.rs |
-| engines/VectorSink.h | 201 | A | não portado | core/vector_sink.rs |
+| CdrVector.h | 924 | A | portado | core/cdr.rs (is_cdr) e core/native/cdr_shim.cc |
+| ColorInfo.h | 106 | A | portado | core/color_info.rs |
+| Convert.h | 333 | A | portado | core/convert.rs (PdfWriter, alfa e tamanhos portados) |
+| Extras.h | 203 | A | portado | core/extras.rs |
+| Formats.h | 1381 | A | portado | core/formats.rs (listas de extensões portadas) |
+| Ocr.h | 231 | A | portado | core/ocr.rs |
+| Office.h | 218 | A | portado | core/office.rs |
+| Ops.h | 324 | A | portado | core/ops.rs |
+| PaletteFont.h | 278 | A | portado | core/palette_font.rs |
+| Pantone.h | 1839 | A | portado | core/pantone.rs (é uma tabela: gere com script) |
+| Pdf.h | 201 | A | portado | core/pdf.rs, core/pdfium.rs |
+| PdfEdit.h | 535 | A | portado | core/pdf_edit.rs |
+| PdfPptx.h | 886 | A | portado | core/pdf_pptx.rs |
+| VectorConvert.h | 368 | A | portado | core/vector_convert.rs |
+| engines/VectorSink.h | 201 | A | não se aplica | nada chama este código no C++; core/vector_sink.rs é o coletor do libcdr |
 | Agenda.inc.h | 654 | B | não portado | app/agenda.rs |
 | AiBattery.inc.h | 541 | B | não portado | app/ai_battery.rs |
 | AiNotch.inc.h | 622 | B | em parte | app/ai_notch.rs |
