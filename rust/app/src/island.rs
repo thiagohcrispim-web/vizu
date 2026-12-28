@@ -55,3 +55,16 @@ pub fn toggle_monitor(i: usize) {
 }
 /// A ilha mostra a música agora (ou pode mostrar a qualquer momento).
 pub fn wants_music() -> bool { on() && live() }
+/// Há uma ilha neste monitor.
+pub fn on_monitor(_m: HMONITOR) -> bool { false }
+/// O trilho de IA na mesma borda não cobre a ilha: vai para o lado mais perto em que cabe. `c`: centro pedido; `rail`: comprimento dele.
+pub fn out_of_way(edge: Edge, lo: i32, hi: i32, rail: i32, s: f32, c: i32) -> i32 { step_aside(place(), size(), edge, lo, hi, rail, s, c) }
+#[allow(clippy::too_many_arguments)]
+fn step_aside(p: Place, size: u32, edge: Edge, lo: i32, hi: i32, rail: i32, s: f32, c: i32) -> i32 {
+    if p.edge != edge { return c; }
+    let half = (if edge.side() { 45.0 } else { 160.0 } * s * size as f32 / 100.0) as i32;
+    let (mid, away) = ((lo + (hi - lo) * p.pos / 1000).min(hi - half).max(lo + half), rail / 2 + half);
+    if (c - mid).abs() >= away { return c; }
+    let (before, after) = (mid - away - rail / 2 >= lo, mid + away + rail / 2 <= hi);
+    if (c < mid && before) || !after { mid - away } else { mid + away }
+}

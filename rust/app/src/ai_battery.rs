@@ -25,7 +25,7 @@ pub enum State { #[default] Reading, Ok, NoLogin, Expired, /** Rede ou endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Usage { pub pct: Option<f64>, pub reset: u64 }
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Provider { pub h5: Usage, pub week: Usage, pub state: State, /** Última leitura boa. */ pub fetched: u64, backoff: u64 }
+pub struct Provider { pub h5: Usage, pub week: Usage, pub state: State, /** Última leitura boa. */ pub fetched: u64, pub backoff: u64 }
 pub const NAMES: [&str; 2] = ["Claude", "ChatGPT"];
 const NONE: Usage = Usage { pct: None, reset: 0 };
 static AI: Mutex<[Provider; 2]> = Mutex::new([Provider { h5: NONE, week: NONE, state: State::Reading, fetched: 0, backoff: 0 }; 2]);
