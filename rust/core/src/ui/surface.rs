@@ -20,6 +20,8 @@ pub fn d2d() -> Result<ID2D1Factory> {
     D2D.set(Some(f.clone()));
     Ok(f)
 }
+/// Solta o factory desta thread (chamado pelo `Com` mais de fora).
+pub(crate) fn release_thread() { drop(D2D.take()); }
 
 #[derive(Default)]
 pub struct Surface { rt: Option<ID2D1HwndRenderTarget> }

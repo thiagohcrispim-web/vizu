@@ -142,20 +142,20 @@ Mensagem ou temporizador novo da janela principal entra em `msg.rs` e `mainwnd.r
 | PdfPptx.h | 886 | A | portado | core/pdf_pptx.rs |
 | VectorConvert.h | 368 | A | portado | core/vector_convert.rs |
 | engines/VectorSink.h | 201 | A | não se aplica | nada chama este código no C++; core/vector_sink.rs é o coletor do libcdr |
-| Agenda.inc.h | 654 | B | não portado | app/agenda.rs |
-| AiBattery.inc.h | 541 | B | não portado | app/ai_battery.rs |
-| AiNotch.inc.h | 622 | B | em parte | app/ai_notch.rs |
-| Clock.inc.h | 865 | B | em parte | app/clock.rs (Opts portado), app/agenda.rs (agenda.txt) |
-| GoogleCal.inc.h | 211 | B | não portado | app/gcal.rs |
-| Ical.h | 413 | B | não portado | core/ical.rs |
-| Island.inc.h | 851 | B | em parte | app/island.rs |
-| IslandFiles.inc.h | 372 | B | não portado | app/island_files.rs |
-| IslandLive.h | 59 | B | não portado | core/island_live.rs |
-| IslandOpen.inc.h | 387 | B | em parte | app/island_open.rs (abas e blocos portados) |
-| Media.inc.h | 433 | B | não portado | core/media.rs |
-| MusicUi.inc.h | 374 | B | não portado | app/music_ui.rs |
-| WallCal.inc.h | 406 | B | não portado | app/wallcal.rs |
-| Widgets.inc.h | 758 | B | não portado | app/widgets.rs |
+| Agenda.inc.h | 654 | B | portado | app/agenda.rs, app/agenda/data.rs |
+| AiBattery.inc.h | 541 | B | portado | app/ai_battery.rs |
+| AiNotch.inc.h | 622 | B | portado | app/ai_notch.rs, app/ai_notch/logos.rs |
+| Clock.inc.h | 865 | B | portado | app/clock.rs, app/agenda/reminder.rs (avisos), app/agenda/data.rs (agenda.txt) |
+| GoogleCal.inc.h | 211 | B | portado | app/gcal.rs |
+| Ical.h | 413 | B | portado | core/ical.rs |
+| Island.inc.h | 851 | B | portado | app/island.rs, app/island/draw.rs |
+| IslandFiles.inc.h | 372 | B | portado | app/island_files.rs |
+| IslandLive.h | 59 | B | portado | core/island_live.rs |
+| IslandOpen.inc.h | 387 | B | portado | app/island_open.rs |
+| Media.inc.h | 433 | B | portado | core/media.rs |
+| MusicUi.inc.h | 374 | B | portado | app/music_ui.rs |
+| WallCal.inc.h | 406 | B | portado | app/wallcal.rs |
+| Widgets.inc.h | 758 | B | portado | app/widgets.rs |
 | Clean.h | 668 | C | não portado | core/clean.rs (discos: core/disks.rs, portado) |
 | CleanTargets.h | 75 | C | não portado | core/clean_targets.rs |
 | CleanUi.inc.h | 1010 | C | em parte | app/clean_ui.rs (paleta, caixa e botão: core/ui/kit.rs, portados) |

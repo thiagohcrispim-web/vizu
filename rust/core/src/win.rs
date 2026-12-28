@@ -14,15 +14,21 @@ pub fn now_ms() -> f64 {
 }
 
 /// COM ligado enquanto este valor existir. Um por thread; não atravessa threads.
-pub struct Com { on: bool, _here: PhantomData<*const ()> }
+pub struct Com { on: bool, first: bool, _here: PhantomData<*const ()> }
 impl Com {
     /// Thread com janela: shell, arrastar e soltar, WIC (COINIT_APARTMENTTHREADED).
     pub fn sta() -> Self { Self::init(COINIT_APARTMENTTHREADED) }
     /// Thread de trabalho com APIs WinRT (OCR, captura).
     pub fn mta() -> Self { Self::init(COINIT_MULTITHREADED) }
-    fn init(k: COINIT) -> Self { Self { on: unsafe { CoInitializeEx(None, k) }.is_ok(), _here: PhantomData } }
+    fn init(k: COINIT) -> Self { let r = unsafe { CoInitializeEx(None, k) }; Self { on: r.is_ok(), first: r == S_OK, _here: PhantomData } }
 }
-impl Drop for Com { fn drop(&mut self) { if self.on { unsafe { CoUninitialize() } } } }
+impl Drop for Com {
+    fn drop(&mut self) {
+        // O último da thread solta o Direct2D e o DirectWrite aqui: no fim da thread o Windows segura a trava das DLLs, e o wine trava.
+        if self.first { crate::ui::release_thread(); crate::fonts::release_thread(); }
+        if self.on { unsafe { CoUninitialize() } }
+    }
+}
 
 /// HANDLE que se fecha sozinho.
 pub struct Handle(HANDLE);
