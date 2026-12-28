@@ -13,3 +13,4 @@ pub fn forget() -> Res<()> { Err(not_ported!("gcal::forget")) }
 pub fn connect(_path: &str) -> Res<()> { Err(not_ported!("gcal::connect")) }
 /// Linha de estado nas Configurações; vazio = desconectado.
 pub fn status() -> String { String::new() }
+pub fn add_to(_v: &mut Vec<crate::agenda::Item>, _from: i64, _to: i64) {}

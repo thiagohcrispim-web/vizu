@@ -1,4 +1,5 @@
 //! Fonte: Widgets.inc.h (VizuWidget: disco, desempenho, bateria, música). Dono: B.
+pub mod kit;
 use crate::{ai_notch, island};
 use vizu_core::{config::lite, reg::read_bool};
 
