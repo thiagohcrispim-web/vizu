@@ -15,6 +15,12 @@ thread_local! {
 pub fn dwrite() -> Result<IDWriteFactory> {
     if let Some(f) = DW.with_borrow(Clone::clone) { return Ok(f); }
     let f: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+    // O dwrite do wine se perde quando duas threads criam e soltam a coleção do sistema ao mesmo tempo: nos testes ela nasce uma vez e fica.
+    #[cfg(test)]
+    {
+        static WARM: std::sync::Once = std::sync::Once::new();
+        WARM.call_once(|| { let mut c = None; let _ = unsafe { f.GetSystemFontCollection(&mut c, false) }; std::mem::forget((f.clone(), c)); });
+    }
     DW.set(Some(f.clone()));
     Ok(f)
 }
