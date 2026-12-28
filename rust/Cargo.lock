@@ -9,6 +9,7 @@ dependencies = [
  "vizu-core",
  "windows",
  "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]
