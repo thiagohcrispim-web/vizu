@@ -209,6 +209,17 @@ fn global(b: &[u8]) -> Option<HGLOBAL> {
         Some(m)
     }
 }
+/// Texto na área de transferência (CopyText). false: outro programa a está usando.
+pub fn copy_text(s: &str) -> bool { put(&[(CF_UNICODETEXT.0 as u32, bytes16(&s.encode_utf16().chain([0]).collect::<Vec<_>>()))]) }
+fn put(data: &[(u32, Vec<u8>)]) -> bool {
+    let (Some(_clip), mut ok) = (Clip::open(Some(app::main_wnd())), false) else { return false };
+    unsafe { let _ = EmptyClipboard(); }
+    for (f, b) in data {
+        let Some(m) = global(b) else { continue };
+        if unsafe { SetClipboardData(*f, Some(HANDLE(m.0))) }.is_ok() { ok = true; } else { unsafe { let _ = GlobalFree(Some(m)); } }
+    }
+    ok
+}
 /// Err: o que dizer à pessoa (vazio se o item já não existe).
 fn copy(id: u32) -> Result<(), &'static str> {
     let data = store(|s| {
@@ -225,15 +236,7 @@ fn copy(id: u32) -> Result<(), &'static str> {
             _ => vec![(CF_UNICODETEXT.0 as u32, bytes16(&it.text).into_iter().chain([0, 0]).collect())],
         })
     })?;
-    let mut ok = false;
-    if let Some(_clip) = Clip::open(Some(app::main_wnd())) {
-        unsafe { let _ = EmptyClipboard(); }
-        for (f, b) in &data {
-            let Some(m) = global(b) else { continue };
-            if unsafe { SetClipboardData(*f, Some(HANDLE(m.0))) }.is_ok() { ok = true; } else { unsafe { let _ = GlobalFree(Some(m)); } }
-        }
-    }
-    if !ok { return Err(t("Outro programa está usando a área de transferência. Tente de novo.", "Another program is using the clipboard. Try again.", "Otro programa está usando el portapapeles. Inténtalo de nuevo.")); }
+    if !put(&data) { return Err(t("Outro programa está usando a área de transferência. Tente de novo.", "Another program is using the clipboard. Try again.", "Otro programa está usando el portapapeles. Inténtalo de nuevo.")); }
     let seq = unsafe { GetClipboardSequenceNumber() };
     engine(|e| e.own = seq);
     store(|s| if let Some(i) = s.items.iter().position(|i| i.id == id) { s.items[..=i].rotate_right(1); s.items[0].when = now(); }); // volta para o topo
