@@ -646,7 +646,7 @@ static void CheckReminders() {
             const std::wstring key = keyOf(levels[k]);
             if (g_remFired.count(key)) continue;
             g_remFired.insert(key);
-            for (int j = k + 1; j < 3; ++j) g_remFired.insert(keyOf(levels[j]));
+            for (int j = 0; j < k; ++j) g_remFired.insert(keyOf(levels[j])); // só os anteriores: os mais próximos da hora ainda vão avisar
             ShowReminder(a, levels[k]);
             return;
         }
